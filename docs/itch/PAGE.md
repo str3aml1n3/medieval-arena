@@ -10,6 +10,8 @@ settings, so these are entered by hand; butler (the `Publish to itch.io` workflo
   while logged in) → *Banner*.
 - **Screenshots:** the eight files in [screenshots/](screenshots/), uploaded in their numbered order.
 - **Background:** [background.jpg](background.jpg) (1920×1080), for *Edit theme → Background → image*.
+- **Embed background:** [embed-background.jpg](embed-background.jpg) (1280×720, the game frame's size), the picture behind
+  the *Run game* button, if the theme editor offers an image for it; otherwise use the Embed BG colour below.
 - **YouTube thumbnail:** [youtube-thumbnail.jpg](youtube-thumbnail.jpg) (1280×720), for the trailer upload.
 - **Trailer:** itch.io embeds video only from YouTube or Vimeo. Upload the trailer there and paste its link into
   *Edit game → Gameplay video or trailer*.
