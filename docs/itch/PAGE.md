@@ -4,8 +4,11 @@ What to put on the itch.io edit page (itch.io → Dashboard → the game → Edi
 settings, so these are entered by hand; butler (the `Publish to itch.io` workflow, using `ITCH_IO_KEY` and `ITCH_IO_TARGET_PATH`) only uploads the build.
 
 ## Images
-- **Cover image:** [cover.jpg](cover.jpg) (1260×1000, the 630×500 ratio itch.io asks for, at 2×)
-- **Screenshots**, in this order: [day](screenshot-1-day.jpg), [rain](screenshot-2-rain.jpg),
+- **Cover image:** [cover.jpg](cover.jpg) (1260×1000, the 630×500 ratio itch.io asks for, at 2×). Set it under
+  *Edit game → Cover image*; it is what shows in search, browse lists and link previews.
+- **Banner:** [banner.png](banner.png) (1280×300). Set it under *Edit theme* (the button on the game page itself
+  while logged in) → *Banner*.
+- **Screenshots**, in this order: [barrier](screenshot-0-barrier.jpg), [day](screenshot-1-day.jpg), [rain](screenshot-2-rain.jpg),
   [Bloodcrest](screenshot-3-boss.jpg), [title](screenshot-4-title.jpg)
 
 ## Details
@@ -25,6 +28,19 @@ settings, so these are entered by hand; butler (the `Publish to itch.io` workflo
 | Accessibility | Configurable controls: no. Adjustable brightness / volume: yes |
 | Community | Comments |
 | Visibility | Public (start on Draft, check the embed, then switch) |
+
+## Theme (Edit theme, on the game page)
+Match the game's dark-and-gold look instead of itch.io's default light grey:
+| Setting | Value |
+|---|---|
+| Banner | banner.png, centered |
+| Background | `#140d0d` |
+| Background 2 (panels) | `#1f1515` |
+| Text | `#e6d8bd` |
+| Link | `#d7ab5a` |
+| Button | `#b8862f` |
+| Embed background | `#140d0d` |
+| Font | any serif from the font list (Cinzel, the game's font, is not offered) |
 
 ## Embed options (on the html5 upload)
 - Tick **This file will be played in the browser**
