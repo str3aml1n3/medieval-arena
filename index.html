@@ -104,6 +104,7 @@
   .k-touch { display:none !important; }
   body.touch .k-touch { display:grid !important; }
   body.touch .k-desk { display:none !important; }
+  body:not(.ctl-gothic) .k-gothic, body.ctl-gothic .k-classic { display:none !important; }
   /* ---- portrait phones: joystick bottom-left, the rest of the screen is one gesture area */
   #gest { position:absolute; width:64px; height:64px; margin:-32px 0 0 -32px; border-radius:50%; border:2px solid rgba(240,215,160,.6); opacity:0; pointer-events:none; transform:scale(.6); transition:opacity .12s, transform .12s, border-color .12s, background .12s; }
   #gest.on { opacity:1; transform:scale(1); }
@@ -213,6 +214,19 @@
   <div id="msg"></div>
   <div id="sub"></div>
   <div id="help">
+   <div class="k-classic">
+    <b>W / S</b> forward / back<br>
+    <b>A / D</b> turn (strafe when locked on) &nbsp; <b style="min-width:0">Q / E</b> strafe &nbsp; <b style="min-width:0">Shift</b> run<br>
+    <b>Ctrl / F</b> draw / sheathe sword<br>
+    <b>LMB / J</b> strike — again as the blade glints to chain<br>
+    <b>&nbsp;+ A / D</b> held: cut left / right<br>
+    <b>RMB / K</b> hold: parry<br>
+    <b>Space</b> jump (locked on: step back), get up<br>
+    <b>Tab</b> lock-on (on while the sword is out) — flick the mouse to switch<br>
+    <b>R</b> (hold) look back &nbsp; <b style="min-width:0">H</b> hide help<br>
+    <b>N / M</b> music / all sound
+   </div>
+   <div class="k-gothic">
     <b>W / S</b> forward / back<br>
     <b>A / D</b> turn (Space + A / D: strafe) &nbsp; <b style="min-width:0">Shift</b> run<br>
     <b>Ctrl / F</b> draw / sheathe sword<br>
@@ -224,6 +238,7 @@
     <b>Tab</b> toggle lock-on — flick the mouse to switch beast<br>
     <b>R</b> (hold) look back &nbsp; <b style="min-width:0">H</b> hide help<br>
     <b>N / M</b> music / all sound
+   </div>
   </div>
 </div>
 <div id="touch">
@@ -259,7 +274,19 @@
       <button id="ctlBtn" class="ghostbtn">CONTROLS</button>
     </div>
     <div id="pctl">
-      <div class="keys k-desk">
+      <div class="keys k-desk k-classic">
+        <span>W / S</span><span>forward / back</span>
+        <span>A / D</span><span>turn (strafe when locked on) · Q / E strafe · Shift runs</span>
+        <span>Ctrl / F</span><span>draw / sheathe sword</span>
+        <span>LMB / J</span><span>strike · hold A / D while striking for a side cut</span>
+        <span>Chain</span><span>strike again once the cut lands, as the blade glints</span>
+        <span>RMB / K</span><span>hold: parry</span>
+        <span>Space</span><span>jump (locked on: step back), get up · hold + A / D: strafe</span>
+        <span>Tab</span><span>lock-on (on by itself while the sword is out) · flick the mouse to switch beast</span>
+        <span>R (hold)</span><span>look back · H shows this tip in game</span>
+        <span>N / M</span><span>music / all sound</span>
+      </div>
+      <div class="keys k-desk k-gothic">
         <span>W / S</span><span>forward / back</span>
         <span>A / D</span><span>turn · hold Space to strafe · Shift runs</span>
         <span>Ctrl / F</span><span>draw / sheathe sword</span>
@@ -296,6 +323,7 @@
       <label>Look sensitivity <input type="range" id="optSens" min="0.3" max="2.5" step="0.05"></label>
       <label>Brightness <input type="range" id="optBright" min="0.6" max="1.6" step="0.05"></label>
       <label>Weather <select id="optWeather"><option value="dynamic">Changing</option><option value="clear">Dry</option><option value="rain">Rain</option></select></label>
+      <label>Controls <select id="optControls"><option value="classic">Classic: click to strike</option><option value="gothic">Gothic: action key</option></select></label>
       <label class="chk"><input type="checkbox" id="optLock"> Lock-on when sword is drawn</label>
       <label>Resolution <select id="optRes"><option value="auto">Automatic</option></select></label>
       <label class="chk"><input type="checkbox" id="optShafts"> Light shafts (sun rays)</label>
@@ -325,7 +353,16 @@
       <span>STEP / JUMP</span><span>step back when locked on, else jump · get up</span>
       <span>DRAW · LOCK</span><span>sword · lock-on</span>
     </div>
-    <div class="keys k-desk">
+    <div class="keys k-desk k-classic">
+      <span>W A S D</span><span>move &amp; turn · Q / E strafe</span>
+      <span>Mouse</span><span>look (click to capture)</span>
+      <span>LMB / J</span><span>strike (draws the sword) · again as the blade glints: combo · + A / D: side cut</span>
+      <span>RMB / K</span><span>hold: parry</span>
+      <span>Space</span><span>jump · locked on: step back · get up</span>
+      <span>Tab</span><span>lock-on · flick the mouse to switch beast</span>
+      <span>Esc</span><span>menu: switch to the Gothic action-key controls</span>
+    </div>
+    <div class="keys k-desk k-gothic">
       <span>W A S D</span><span>move &amp; turn</span>
       <span>Mouse</span><span>look (click to capture)</span>
       <span>Ctrl</span><span>draw sword</span>

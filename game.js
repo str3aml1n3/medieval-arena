@@ -3180,7 +3180,7 @@ function updatePlayer(dt) {
   // can, instead of being dropped.
   if (pressed.has('AtkF') || pressed.has('AtkL') || pressed.has('AtkR')) P.atkBuf = { l: swL, r: swR, f: swF, t: 0.4 };
   else if (P.atkBuf && (P.atkBuf.t -= dt) <= 0) P.atkBuf = null;
-  const wantBlock = keys.KeyK || touch.parry || (act && (keys.KeyS || keys.ArrowDown));
+  const wantBlock = keys.KeyK || touch.parry || (act && (keys.KeyS || keys.ArrowDown)) || (!gothic() && mouseR);
   const wantDraw = pressed.has('KeyF') || pressed.has('Digit1') || pressed.has('Draw');
   const wantDodge = pressed.has('Space');
   const sprint = keys.ShiftLeft || keys.ShiftRight || Math.hypot(js.x, js.y) > 0.95;
@@ -3231,6 +3231,7 @@ function updatePlayer(dt) {
         // A/D turn on the spot; with Space held they strafe instead (and locked on they circle the target)
         if (target || spaceHeld()) { if (lf) s -= 1; if (rt) s += 1; if (spaceHeld() && (lf || rt)) spaceStrafed = true; }
         else { if (lf) turn += 1; if (rt) turn -= 1; }
+        if (!gothic()) { if (keys.KeyQ) s -= 1; if (keys.KeyE) s += 1; } // classic: Q / E strafe
       }
       P.yaw += turn * 2.9 * dt;
       if (target) P.yaw = dampAng(P.yaw, yawTo(P.pos, target.pos), 9, dt);
@@ -3537,12 +3538,12 @@ $('startBtn').onclick = begin;
 
 // ============================================================ pause menu
 // res: 'auto' (adapts to the frame rate) or a fixed share of the full resolution. Phones start without light shafts.
-const settings = { sens: 1, sound: 0.6, bright: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH };
+const settings = { sens: 1, sound: 0.6, bright: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-settings') || '{}')); } catch (e) { /* storage unavailable */ }
 // brightness (like medieval-sim's): scales the tone-mapping exposure, so it lifts the gloom without washing out the sky
 const applyBright = () => Daylight.update(); // brightness scales the exposure, which the time of day also sets
 applyBright();
-const saveSettings = () => { try { localStorage.setItem('arena-settings', JSON.stringify({ ...settings, music: Music.volume, lockOn, lockV: 2 })); } catch (e) { /* ignore */ } };
+const saveSettings = () => { if (!TOUCH) settings[settings.controls === 'gothic' ? 'lockG' : 'lockC'] = lockOn; try { localStorage.setItem('arena-settings', JSON.stringify({ ...settings, music: Music.volume, lockOn, lockV: 2 })); } catch (e) { /* ignore */ } };
 try { const st = JSON.parse(localStorage.getItem('arena-settings') || '{}'); if (typeof st.lockOn === 'boolean' && st.lockV === 2) lockOn = st.lockOn; /* older saves stored the old always-on default */ if (typeof st.music === 'number') Music.setVolume(st.music); } catch (e) { /* ignore */ }
 let paused = false, resumeGuard = 0;
 const canPause = () => (game.state === 'play' || game.state === 'between') && $('overlay').classList.contains('hidden');
@@ -3552,7 +3553,7 @@ function pauseGame() {
   for (const k in keys) keys[k] = false; mouseR = false; mouseL = false; touch.reset?.();
   $('optMusic').value = Music.volume; $('optSound').value = settings.sound; $('optSens').value = settings.sens; $('optLock').checked = lockOn;
   $('optBright').value = settings.bright; $('optWeather').value = settings.weather; $('optShafts').checked = settings.shafts !== false;
-  $('optRes').value = String(settings.res); $('optPerf').checked = !!settings.perf;
+  $('optRes').value = String(settings.res); $('optPerf').checked = !!settings.perf; $('optControls').value = gothic() ? 'gothic' : 'classic';
   $('pause').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   Music.duck(true);
@@ -3577,6 +3578,7 @@ $('optMusic').oninput = e => { Music.setVolume(+e.target.value); saveSettings();
 $('optSound').oninput = e => { settings.sound = +e.target.value; if (master) master.gain.value = settings.sound; saveSettings(); };
 $('optSens').oninput = e => { settings.sens = +e.target.value; saveSettings(); };
 $('optLock').onchange = e => { lockOn = e.target.checked; saveSettings(); };
+$('optControls').onchange = e => { saveSettings(); settings.controls = e.target.value; applyControls(); saveSettings(); $('optLock').checked = lockOn; };
 $('optBright').oninput = e => { settings.bright = +e.target.value; applyBright(); saveSettings(); };
 $('optWeather').onchange = e => { settings.weather = e.target.value; saveSettings(); };
 $('optShafts').onchange = e => { settings.shafts = e.target.checked; saveSettings(); };
@@ -3594,14 +3596,28 @@ document.addEventListener('visibilitychange', () => {
 
 // ============================================================ input
 const keys = {}; const pressed = new Set(); let mouseR = false;
+// Two desktop control schemes (pause menu → Controls):
+// - classic (default): click LMB or J to strike (hold A / D while striking for a side cut, click again as the blade
+//   glints to chain), hold RMB or K to parry, Q / E strafe, Space jumps (locked on: steps back);
+// - gothic: medieval-sim's action key, below: hold LMB / E to focus, then W / A / D strike and S guards.
+const gothic = () => settings.controls === 'gothic';
+// Each scheme keeps its own lock-on choice. Classic works as the game first did: lock-on comes on by itself whenever
+// the sword is drawn (Tab turns it off); gothic locks on only while the action key is held, unless Tab keeps it on.
+function applyControls() {
+  document.body.classList.toggle('ctl-gothic', gothic());
+  if (typeof settings.lockG !== 'boolean') settings.lockG = lockOn; // the choice saved before the schemes split
+  if (typeof settings.lockC !== 'boolean') settings.lockC = true;
+  if (!TOUCH) lockOn = gothic() ? settings.lockG : settings.lockC;
+}
+applyControls();
 // The action key (medieval-sim's modern scheme): left mouse or E. Holding it locks on to the beast in front; with the
 // sword out, W / A / D then strike forward / left / right (press again to chain) and S guards. Pressing it while a
 // direction is already held strikes at once. A quick click on its own also strikes forward.
 let mouseL = false, actT = 0, actUsed = false, spaceT = 0, spaceStrafed = false;
-const actionHeld = () => mouseL || !!keys.KeyE;
+const actionHeld = () => gothic() && (mouseL || !!keys.KeyE);
 // Space and the right mouse button are the same control: locked on, a step back at once; otherwise the strafe modifier
 // while held (with A / D), and a quick tap jumps
-const spaceHeld = () => !!keys.Space || mouseR;
+const spaceHeld = () => !!keys.Space || (gothic() && mouseR);
 function spaceDown(otherHeld) {
   if (otherHeld) return; // the other of the two is already down
   spaceT = performance.now(); spaceStrafed = false;
@@ -3629,8 +3645,8 @@ addEventListener('keydown', e => {
   if (e.ctrlKey && game.state !== 'title' && !paused) e.preventDefault(); // Ctrl+S, Ctrl+D… (Ctrl+W can't be stopped)
   if (!keys[e.code]) {
     pressed.add(e.code);
-    if (e.code === 'KeyE' && !paused) actionPress();
-    if (e.code === 'Space') { pressed.delete('Space'); spaceDown(mouseR); }
+    if (e.code === 'KeyE' && !paused && gothic()) actionPress();
+    if (e.code === 'Space') { pressed.delete('Space'); spaceDown(gothic() && mouseR); }
     if (ACT_DIRS[e.code] && actionHeld()) { pressed.add(ACT_DIRS[e.code]); actUsed = true; }
     if (e.code === 'KeyS' && actionHeld()) actUsed = true;
     if (e.code === 'ControlLeft' || e.code === 'ControlRight') pressed.add('Draw');
@@ -3638,25 +3654,25 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Escape') { if (paused) resumeGame(); else pauseGame(); return; }
   if (paused) return;
-  if (e.code === 'Tab') lockOn = !lockOn;
+  if (e.code === 'Tab') { lockOn = !lockOn; saveSettings(); }
   if (e.code === 'KeyH') { const on = getComputedStyle($('help')).display !== 'none'; document.body.classList.toggle('helpOn', !on); document.body.classList.toggle('helpOff', on); }
   if (e.code === 'KeyM' && master) master.gain.value = master.gain.value > 0 ? 0 : settings.sound;
   if (e.code === 'KeyN') Music.toggle();
 });
 addEventListener('keyup', e => {
   keys[e.code] = false; if (e.code === 'KeyE') actionRelease();
-  if (e.code === 'Space' && !mouseR) spaceUp();
+  if (e.code === 'Space' && !(gothic() && mouseR)) spaceUp();
 });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseR = false; mouseL = false; });
 addEventListener('mousedown', e => {
   if (game.state === 'title' || paused) return;
   if (!document.pointerLockElement && e.target.closest?.('button, input, select, a, label, .panel, #touch .tb')) return; // menu and touch buttons
   if (document.pointerLockElement !== renderer.domElement) lockPointer();
-  if (e.button === 0) { actionPress(); mouseL = true; }
-  if (e.button === 2) { mouseR = true; spaceDown(!!keys.Space); }
-  if (e.button === 1) { lockOn = !lockOn; e.preventDefault(); }
+  if (e.button === 0) { if (gothic()) { actionPress(); mouseL = true; } else pressed.add('Attack'); } // classic: a click strikes
+  if (e.button === 2) { mouseR = true; if (gothic()) spaceDown(!!keys.Space); } // classic: held, it parries
+  if (e.button === 1) { lockOn = !lockOn; saveSettings(); e.preventDefault(); }
 });
-addEventListener('mouseup', e => { if (e.button === 2 && mouseR) { mouseR = false; spaceUp(); } if (e.button === 0 && mouseL) { mouseL = false; actionRelease(); } });
+addEventListener('mouseup', e => { if (e.button === 2 && mouseR) { mouseR = false; if (gothic()) spaceUp(); } if (e.button === 0 && mouseL) { mouseL = false; actionRelease(); } });
 addEventListener('contextmenu', e => e.preventDefault());
 let camYaw = Math.PI, camPitch = 0.3, camDist = 4.8, lookBack = false;
 addEventListener('mousemove', e => {
