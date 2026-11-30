@@ -17,16 +17,33 @@ Everything else is generated at runtime with [three.js](https://threejs.org): th
 ## Combat
 - **Rhythm combos:** attack, then strike again once the cut has landed, when the blade glints, to chain up to six strikes: a chop, two cross-cuts, a turn-around strike (a full spin that cuts everything around you), a weaving double cut (down to the left, the blade rolls over, down to the right — it can land twice), then a heavy overhead. The window lasts through the recovery and a moment after it, so there's time to find the rhythm. Pressing before the cut lands (mashing) breaks the chain and shows TOO EARLY.
 - **Directional swings:** hold A or D while attacking.
-- **Parry:** right mouse. Stops pecks and staggers the beast. The charge drains a lot of stamina and can break your guard.
+- **Parry:** hold right mouse (Classic) or K / action + S (Gothic). Stops pecks and staggers the beast. The charge drains a lot of stamina and can break your guard.
 - **Jump / step back:** Space jumps; locked on, it steps back instead, with brief invulnerability, and can cancel your swing recovery.
-- **Lock-on:** on desktop, hold the action key (LMB / E) to lock on, or press Tab to keep the lock on. On phones it's on by default. It stays on the same beast until that beast falls, and a gold chevron marks it. Flick the mouse left or right to switch to the next beast on that side.
+- **Lock-on:** on desktop with Classic controls it comes on whenever the sword is drawn (Tab turns it off); with Gothic controls hold the action key (LMB / E) to lock on, or press Tab to keep it on. On phones it's on by default. It stays on the same beast until that beast falls, and a gold chevron marks it. Flick the mouse left or right to switch to the next beast on that side.
 - **From behind:** a cut into a beast's back bites deeper, always staggers it, and even stops a charge.
 - **Knock-down:** a charge that hits you clean, without a parry, throws you flat on your back. Press Space (or attack, or W) to get up. You can't be hurt while you're down or getting up.
 - **Reading the beast:** its eyes flare before every strike. It circles, pecks (sometimes twice), crouches and screeches before a charging lunge, and leaps back to break long combos. Later beasts learn to read your wind-up and spring aside, often pecking straight back in, so pick your moments.
 - **Rounds:** odd rounds bring a pack of plain Thornbeaks, one more each time (one, two, three, then four); even rounds bring a single harder bird alone: an Ashen Thornbeak in round two, a Bloodcrest Thornbeak from round four, each stronger than the last. Each kind has its own size: the plain Thornbeak is chest-high to the hero, the lean, long-legged Ashen one about shoulder-high, and the heavy-set Bloodcrest stands a head taller than him; no two birds in a pack are quite the same size.
 
 ## Controls
-The action key works as in medieval-sim, and only focuses: hold left mouse or E to draw the sword and lock onto the nearest beast; clicking it never strikes. While you hold it the movement keys fight instead of walking: W strikes and, pressed again as the blade glints, runs the combo (chop, cross-cuts, turn-around, weave, heavy); A and D cut to the left and right at any point in it; S guards. A strike pressed while the sword is still coming out follows the draw.
+There are two desktop schemes; switch between them in the pause menu (Esc → Controls). Each keeps its own lock-on choice.
+
+**Classic** (the default) is the game's original scheme: click to strike, hold right mouse to parry, and lock-on comes on by itself whenever the sword is drawn (Tab turns it off).
+
+| Key | Action |
+|---|---|
+| W / S | forward / back |
+| A / D | turn (strafe when locked on) |
+| Q / E | strafe |
+| Shift | run |
+| Ctrl / F | draw / sheathe |
+| LMB / J | strike (draws the sword first if needed); again as the blade glints to chain; hold A / D for a side cut |
+| RMB / K (hold) | parry |
+| Space | jump; step back when locked on; get up when knocked down; held with A / D: strafe |
+| Tab | lock-on (on by itself while the sword is out) |
+| Mouse flick | switch the locked-on beast |
+
+**Gothic** uses the action key, as in medieval-sim: hold left mouse or E to draw the sword and lock onto the nearest beast; clicking it never strikes. While you hold it the movement keys fight instead of walking: W strikes and, pressed again as the blade glints, runs the combo (chop, cross-cuts, turn-around, weave, heavy); A and D cut to the left and right at any point in it; S guards. A strike pressed while the sword is still coming out follows the draw.
 
 | Key | Action |
 |---|---|
@@ -41,13 +58,18 @@ The action key works as in medieval-sim, and only focuses: hold left mouse or E 
 | J | quick strike (follows the combo) |
 | K | parry (or hold the action key + S) |
 | Space / RMB (tap) | jump; step back when locked on; get up when knocked down |
-| Tab | lock-on |
+| Tab | keep lock-on on |
 | Mouse flick | switch the locked-on beast |
+
+In both:
+
+| Key | Action |
+|---|---|
 | R (hold) | look back |
 | H | show / hide the controls tip (also in the pause menu) |
 | N | music on/off |
 | M | mute all |
-| Esc | pause menu (volume, look sensitivity, brightness, weather, lock-on, restart) |
+| Esc | pause menu (controls, volume, look sensitivity, brightness, weather, lock-on, restart) |
 
 **On a phone held upright**, the controls are simplified for thumbs: a joystick in the lower-left corner moves you, and the rest of the screen is for fighting. Tap to strike (tap again as the blade glints to chain), touch and hold to guard, swipe left or right for a side cut, and swipe down to step back or get up. The sword draws itself, lock-on is always on, and ⇄ switches beast.
 

@@ -66,10 +66,11 @@ A Thornbeak, a thorn-backed flightless bird-beast, has been driven into the aren
 - An original dark orchestral score in D minor, with a driving combat theme
 - Plays on desktop and on phones, upright or sideways
 
-**Controls (desktop)**
-- WASD: move and turn · Shift: run · Ctrl: draw sword
-- Hold LMB / E: lock on; while held, W strikes (press again on the glint to chain), A / D cut left / right, S guards
-- Space / RMB: jump, or step back when locked on · K: parry · Tab: keep lock-on · Esc: menu
+**Controls (desktop, Classic)**
+- WASD: move and turn · Q / E: strafe · Shift: run · Ctrl: draw sword
+- Left click: strike (click again on the glint to chain) · hold A / D while striking: side cut
+- Hold right click: parry · Space: jump, or step back when locked on · Tab: lock-on · Esc: menu
+- Prefer Gothic-style action-key controls? Esc → Controls → Gothic
 
 **Credits**
 Music samples: FluidR3_GM SoundFont (CC-BY 3.0) via midi-js-soundfonts. Built with three.js.
