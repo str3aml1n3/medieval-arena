@@ -8,8 +8,10 @@ settings, so these are entered by hand; butler (the `Publish to itch.io` workflo
   *Edit game → Cover image*; it is what shows in search, browse lists and link previews.
 - **Banner:** [banner.png](banner.png) (1280×300). Set it under *Edit theme* (the button on the game page itself
   while logged in) → *Banner*.
-- **Screenshots**, in this order: [barrier](screenshot-0-barrier.jpg), [day](screenshot-1-day.jpg), [rain](screenshot-2-rain.jpg),
-  [Bloodcrest](screenshot-3-boss.jpg), [title](screenshot-4-title.jpg)
+- **Screenshots:** the eight files in [screenshots/](screenshots/), uploaded in their numbered order.
+- **Background:** [background.jpg](background.jpg) (1920×1080), for *Edit theme → Background → image*.
+- **Trailer:** itch.io embeds video only from YouTube or Vimeo. Upload the trailer there and paste its link into
+  *Edit game → Gameplay video or trailer*.
 
 ## Details
 | Field | Value |
@@ -25,7 +27,7 @@ settings, so these are entered by hand; butler (the `Publish to itch.io` workflo
 | Tags | 3D, fighting, medieval, swords, third-person, singleplayer, boss-battle, fantasy, atmospheric, procedural-generation |
 | AI generation disclosure | Answer to match how the game was made (the code and models were written with AI assistance) |
 | Inputs | Keyboard, Mouse, Touchscreen |
-| Accessibility | Configurable controls: no. Adjustable brightness / volume: yes |
+| Accessibility | Configurable controls: yes (Classic / Gothic schemes). Adjustable brightness / volume: yes |
 | Community | Comments |
 | Visibility | Public (start on Draft, check the embed, then switch) |
 
@@ -34,12 +36,13 @@ Match the game's dark-and-gold look instead of itch.io's default light grey:
 | Setting | Value |
 |---|---|
 | Banner | banner.png, centered |
-| Background | `#140d0d` |
+| Background colour | `#140d0d` |
+| Background image | background.jpg: *Repeat* off, *Position* top center (it fades into `#140d0d` at the bottom) |
 | Background 2 (panels) | `#1f1515` |
 | Text | `#e6d8bd` |
 | Link | `#d7ab5a` |
 | Button | `#b8862f` |
-| Embed background | `#140d0d` |
+| Embed background (BG color of the game frame) | `#140d0d`, so the frame matches the game's own loading screen |
 | Font | any serif from the font list (Cinzel, the game's font, is not offered) |
 
 ## Embed options (on the html5 upload)
