@@ -1,0 +1,49 @@
+# Packages the game for itch.io and, when the itch.io secrets are set, pushes it with butler.
+#
+# Setup (once):
+#   1. Create the game on itch.io: Kind of project = HTML, upload nothing yet.
+#   2. Repository Settings > Secrets and variables > Actions:
+#        secret   BUTLER_API_KEY  - an API key from https://itch.io/user/settings/api-keys
+#        variable ITCH_GAME       - the game's page as user/game, e.g. someone/medieval-arena
+#   3. Run this workflow (or merge to main). Then, on the itch.io edit page, tick
+#      "This file will be played in the browser" on the html5 upload and save.
+name: Publish to itch.io
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: itch
+  cancel-in-progress: true
+
+jobs:
+  itch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the HTML5 zip
+        run: |
+          python3 tools/build_itch.py --strict dist/medieval-arena-itch.zip
+          echo "BUILD=$(grep -oP 'build: \K\d+' version.js)" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medieval-arena-itch
+          path: dist/medieval-arena-itch.zip
+
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_GAME: ${{ vars.ITCH_GAME }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ] || [ -z "$ITCH_GAME" ]; then
+            echo "::notice::BUTLER_API_KEY or ITCH_GAME is not set; the zip is attached to this run but was not pushed."
+            exit 0
+          fi
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          ./butler/butler -V
+          ./butler/butler push dist/medieval-arena-itch.zip "$ITCH_GAME:html5" --userversion "build-$BUILD"
