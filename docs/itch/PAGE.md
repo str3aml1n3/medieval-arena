@@ -1,7 +1,7 @@
 # itch.io page
 
 What to put on the itch.io edit page (itch.io → Dashboard → the game → Edit game). itch.io has no API for page
-settings, so these are entered by hand; butler (the `Publish to itch.io` workflow) only uploads the build.
+settings, so these are entered by hand; butler (the `Publish to itch.io` workflow, using `ITCH_IO_KEY` and `ITCH_IO_TARGET_PATH`) only uploads the build.
 
 ## Images
 - **Cover image:** [cover.jpg](cover.jpg) (1260×1000, the 630×500 ratio itch.io asks for, at 2×)
