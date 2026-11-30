@@ -1,0 +1,51 @@
+# Packages the game for itch.io and, when the itch.io secrets are set, pushes it with butler.
+#
+# Setup (once):
+#   1. Create the game on itch.io: Kind of project = HTML, upload nothing yet.
+#   2. Repository Settings > Secrets and variables > Actions:
+#        secret ITCH_IO_KEY                - an API key from https://itch.io/user/settings/api-keys
+#        ITCH_IO_TARGET_PATH (variable or secret) - the game as user/game, e.g. someone/medieval-arena
+#                                            (user/game:channel also works; the channel defaults to html5)
+#   3. Run this workflow (or merge to main). Then, on the itch.io edit page, tick
+#      "This file will be played in the browser" on the html5 upload and save.
+name: Publish to itch.io
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: itch
+  cancel-in-progress: true
+
+jobs:
+  itch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the HTML5 zip
+        run: |
+          python3 tools/build_itch.py --strict dist/medieval-arena-itch.zip
+          echo "BUILD=$(grep -oP 'build: \K\d+' version.js)" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: medieval-arena-itch
+          path: dist/medieval-arena-itch.zip
+
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCH_IO_KEY }}
+          TARGET: ${{ vars.ITCH_IO_TARGET_PATH || secrets.ITCH_IO_TARGET_PATH }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ] || [ -z "$TARGET" ]; then
+            echo "::notice::ITCH_IO_KEY or ITCH_IO_TARGET_PATH is not set; the zip is attached to this run but was not pushed."
+            exit 0
+          fi
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          ./butler/butler -V
+          case "$TARGET" in *:*) ;; *) TARGET="$TARGET:html5" ;; esac
+          ./butler/butler push dist/medieval-arena-itch.zip "$TARGET" --userversion "build-$BUILD"

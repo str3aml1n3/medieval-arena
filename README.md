@@ -60,6 +60,9 @@ The loading, title and pause screens show the build number and date from [versio
 
 The icon (`favicon.ico`, `apple-touch-icon.png`, `icon-512.png`) is drawn by [tools/build_icon.py](tools/build_icon.py): `python3 tools/build_icon.py .` (needs Pillow).
 
+### itch.io
+`python3 tools/build_itch.py` packages the game as `dist/medieval-arena-itch.zip`, an HTML5 upload for itch.io. It carries its own copies of three.js and the soundfont samples, so the page works without unpkg or GitHub Pages. The [Publish to itch.io](.github/workflows/itch.yml) workflow builds that zip on every push to `main` (or when run by hand), attaches it to the run, and pushes it with butler to the `html5` channel once two settings exist under *Settings > Secrets and variables > Actions*: the secret `ITCH_IO_KEY` (from itch.io's API keys page) and `ITCH_IO_TARGET_PATH` (`user/game`, as a variable or a secret). On the itch.io edit page, set the kind of project to HTML, tick *This file will be played in the browser* on the upload, and turn on the fullscreen button; a viewport of 1280×720 suits the game. The cover, screenshots, description and settings for the page are in [docs/itch](docs/itch/PAGE.md).
+
 See [docs/GAME.md](docs/GAME.md) for how the game is put together. Add `?auto=1` to the URL to skip the title screen. `window.__game` exposes the game state, and `__game.step(seconds)` runs the world without drawing, which makes quick checks easy from the console.
 
 Several mechanics are adapted from the medieval-sim project: sticky, front-weighted lock-on, beasts reading your swings, knock-downs, the weather, the look-back key, strikes landing where you look, raw mouse input, and the debug hooks.

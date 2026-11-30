@@ -1,0 +1,59 @@
+# itch.io page
+
+What to put on the itch.io edit page (itch.io → Dashboard → the game → Edit game). itch.io has no API for page
+settings, so these are entered by hand; butler (the `Publish to itch.io` workflow, using `ITCH_IO_KEY` and `ITCH_IO_TARGET_PATH`) only uploads the build.
+
+## Images
+- **Cover image:** [cover.jpg](cover.jpg) (1260×1000, the 630×500 ratio itch.io asks for, at 2×)
+- **Screenshots**, in this order: [day](screenshot-1-day.jpg), [rain](screenshot-2-rain.jpg),
+  [Bloodcrest](screenshot-3-boss.jpg), [title](screenshot-4-title.jpg)
+
+## Details
+| Field | Value |
+|---|---|
+| Title | Medieval Arena |
+| Project URL | medieval-arena |
+| Short description or tagline | One blade, one beast, no retreat. A third-person sword duel against thorn-backed bird-beasts. |
+| Classification | Games |
+| Kind of project | HTML |
+| Release status | In development |
+| Pricing | No payments (or "$0 or donate") |
+| Genre | Action |
+| Tags | 3D, fighting, medieval, swords, third-person, singleplayer, boss-battle, fantasy, atmospheric, procedural-generation |
+| AI generation disclosure | Answer to match how the game was made (the code and models were written with AI assistance) |
+| Inputs | Keyboard, Mouse, Touchscreen |
+| Accessibility | Configurable controls: no. Adjustable brightness / volume: yes |
+| Community | Comments |
+| Visibility | Public (start on Draft, check the embed, then switch) |
+
+## Embed options (on the html5 upload)
+- Tick **This file will be played in the browser**
+- Embed options: **Manually set size**, 1280 × 720
+- Tick **Mobile friendly** (orientation: Default), **Automatically start on page load** off
+- Tick **Fullscreen button** and **Click to launch in fullscreen** off
+- Frame options: leave **SharedArrayBuffer support** off (the game doesn't need it)
+
+## Description
+> Paste below; itch.io's editor accepts this as plain text with line breaks.
+
+**Medieval Arena** is a third-person sword duel in a stockade of logs and stone, under a living force barrier that crackles with lightning.
+
+A Thornbeak, a thorn-backed flightless bird-beast, has been driven into the arena. Draw your sword and learn its rhythm: strike, wait for the glint, strike again. Mash, and the chain breaks.
+
+**Features**
+- Rhythm combos of up to six strikes: chops, cross-cuts, a spinning turn-around strike, a weaving double cut and a heavy overhead
+- Parries that stagger, step-backs with i-frames, lock-on, and deeper cuts from behind
+- Beasts that read your wind-up, circle, peck, screech and charge
+- Rounds that alternate packs of Thornbeaks with lone, harder birds: the Ashen and the Bloodcrest
+- Time of day follows your clock: dawn, burning evenings, moonlit nights by torchlight
+- Changing weather: showers soak the sand, stone and timber, and the barrier strikes more often
+- An original dark orchestral score in D minor, with a driving combat theme
+- Plays on desktop and on phones, upright or sideways
+
+**Controls (desktop)**
+- WASD: move and turn · Shift: run · Ctrl: draw sword
+- Hold LMB / E: lock on; while held, W strikes (press again on the glint to chain), A / D cut left / right, S guards
+- Space / RMB: jump, or step back when locked on · K: parry · Tab: keep lock-on · Esc: menu
+
+**Credits**
+Music samples: FluidR3_GM SoundFont (CC-BY 3.0) via midi-js-soundfonts. Built with three.js.
