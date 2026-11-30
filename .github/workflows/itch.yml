@@ -23,14 +23,14 @@ jobs:
   itch:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the HTML5 zip
         run: |
           python3 tools/build_itch.py --strict dist/medieval-arena-itch.zip
           echo "BUILD=$(grep -oP 'build: \K\d+' version.js)" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: medieval-arena-itch
           path: dist/medieval-arena-itch.zip
