@@ -644,6 +644,7 @@ function groundBlend(mat, base = 0.12, height = 0.85) {
 }
 groundBlend(logMat);
 const darkWood = surfMat(woodTex, 0.93, 2.5, 0, { color: 0x8a7a6a });
+const darkWoodI = darkWood.clone(); // the same wood for the instanced beams: a material shared by instanced and plain meshes makes three.js re-pick its shader on every switch
 
 // rough, pitted rust for every bit of old iron
 const rustTex = canvasTex(128, (g, s) => {
@@ -903,7 +904,7 @@ const metalRough = (() => {
     if (gap > 0.2 || gap < 0) continue;
     beamList.push({ a: p.a + gap / 2, len: 2 * (R - 0.35) * Math.sin(gap / 2) + 0.12 });
   }
-  const beams = new THREE.InstancedMesh(beamGeo, darkWood, beamList.length * 2);
+  const beams = new THREE.InstancedMesh(beamGeo, darkWoodI, beamList.length * 2);
   let bi = 0;
   for (const b of beamList) for (const y of [1.25, 3.5]) {
     d.position.set(Math.sin(b.a) * (R - 0.38), y + rand(-0.04, 0.04), Math.cos(b.a) * (R - 0.38));
@@ -1675,7 +1676,7 @@ const Weather = (() => {
   const FOG_D = 0.0058; // fog colours come from the time of day (Daylight)
   const smooth = x => x * x * (3 - 2 * x);
   // surfaces that get wet: [material, dry roughness]
-  const wetMats = [stoneM, logMat, darkWood].map(m => [m, m.roughness]); // the ground has its own, patchy wetness (wetGround)
+  const wetMats = [stoneM, logMat, darkWood, darkWoodI].map(m => [m, m.roughness, m.color.clone()]); // the ground has its own, patchy wetness (wetGround)
   let bakedOC = 0, bakedDay = 1, bakedDusk = 0;
   const N = TOUCH ? 700 : 1500, BOX = [30, 18, 30], FALL = 14, WIND = [2.4, 1.0], LEN = 0.6;
   const pos = new Float32Array(N * 6), seed = new Float32Array(N * 3);
@@ -1712,7 +1713,7 @@ const Weather = (() => {
     const D = Daylight.st;
     scene.fog.color.lerpColors(D.fog, D.fogWet, c); scene.fog.density = FOG_D * (1 + 0.9 * c);
     sun.intensity = D.sunI * (1 - 0.62 * c); coldFill.intensity = D.fillI * (1 - 0.35 * c); hemi.intensity = D.hemiI * (1 + 0.15 * c);
-    for (const [m, r] of wetMats) { m.roughness = r * (1 - 0.3 * w); m.color.setScalar(1 - 0.22 * w); }
+    for (const [m, r, c] of wetMats) { m.roughness = r * (1 - 0.3 * w); m.color.copy(c).multiplyScalar(1 - 0.22 * w); } // darker from its own colour (it used to reset the dark wood's tint to white)
     groundWet.value = w;
     // re-take the sky reflection when the clouds or the time of day have changed enough
     if (Math.abs(c - bakedOC) > 0.2 || (c !== bakedOC && (c === 0 || c === 1)) || Math.abs(D.day - bakedDay) > 0.08 || Math.abs(D.dusk - bakedDusk) > 0.15) {
@@ -2609,9 +2610,10 @@ function buildHeroGLB(tpl) {
   // whatever the arm's angle, the arm's root stays buried in it), with a slope of quilting up to the neck. Vertex
   // colours darken the armpit side, like the model's baked occlusion.
   const shade = (geo, k0, k1) => {
-    const p = geo.attributes.position, c = new Float32Array(p.count * 3);
-    for (let i = 0; i < p.count; i++) { const v = lerp(k0, k1, clamp(p.getY(i) / 0.09 * 0.5 + 0.5, 0, 1)); c[i * 3] = c[i * 3 + 1] = c[i * 3 + 2] = v; }
-    geo.setAttribute('color', new THREE.BufferAttribute(c, 3)); return geo;
+    const p = geo.attributes.position, c = new Float32Array(p.count * 4);
+    for (let i = 0; i < p.count; i++) { const v = lerp(k0, k1, clamp(p.getY(i) / 0.09 * 0.5 + 0.5, 0, 1)); c[i * 4] = c[i * 4 + 1] = c[i * 4 + 2] = v; c[i * 4 + 3] = 1; }
+    // RGBA, like the model's own cloth: with RGB here, the shared cloth material would switch shaders on every part
+    geo.setAttribute('color', new THREE.BufferAttribute(c, 4)); return geo;
   };
   model.updateMatrixWorld(true);
   for (const [sh, s] of [[j.lSh, 1], [j.rSh, -1]]) {
@@ -3167,7 +3169,7 @@ function updatePlayer(dt) {
   P.comboT -= dt; if (P.comboT <= 0) P.combo = 0;
   flickCd -= dt; flickX *= Math.exp(-10 * dt); // a flick has to be quick, slow drift doesn't add up
   P.chainGrace = (P.chainGrace || 0) - dt;
-  const js = touch.stick; // the on-screen joystick (phones), x/y in -1..1, y < 0 = forward
+  const js = touch.stick.active || !gamepad.stick.active ? touch.stick : gamepad.stick; // the on-screen joystick (phones) or a gamepad's left stick, x/y in -1..1, y < 0 = forward
   // action key (left mouse or E, as in medieval-sim): while it is held with the sword out, W A D strike forward / left /
   // right and S guards, instead of moving
   const act = actionHeld();
@@ -3181,10 +3183,10 @@ function updatePlayer(dt) {
   // can, instead of being dropped.
   if (pressed.has('AtkF') || pressed.has('AtkL') || pressed.has('AtkR')) P.atkBuf = { l: swL, r: swR, f: swF, t: 0.4 };
   else if (P.atkBuf && (P.atkBuf.t -= dt) <= 0) P.atkBuf = null;
-  const wantBlock = keys.KeyK || touch.parry || (act && (keys.KeyS || keys.ArrowDown)) || (!gothic() && mouseR);
+  const wantBlock = keys.KeyK || touch.parry || gamepad.parry || (act && (keys.KeyS || keys.ArrowDown)) || (!gothic() && mouseR);
   const wantDraw = pressed.has('KeyF') || pressed.has('Digit1') || pressed.has('Draw');
   const wantDodge = pressed.has('Space');
-  const sprint = keys.ShiftLeft || keys.ShiftRight || Math.hypot(js.x, js.y) > 0.95;
+  const sprint = keys.ShiftLeft || keys.ShiftRight || gamepad.sprint || (js === touch.stick && Math.hypot(js.x, js.y) > 0.95); // a pad runs on a stick click: pad sticks sit at full tilt most of the time
   const canAct = game.state === 'play' || game.state === 'between';
   let tp = null, k = 14;
   const fwdV = new V3(Math.sin(P.yaw), 0, Math.cos(P.yaw));
@@ -3698,6 +3700,72 @@ function lockPointer() {
 }
 addEventListener('wheel', e => { camDist = clamp(camDist + Math.sign(e.deltaY) * 0.4, 2.8, 9); }, { passive: true });
 
+// ---- gamepad (the browser's "standard" mapping: Xbox, PlayStation, Switch Pro and most others)
+// Left stick moves (click it to run until you let go), right stick looks; locked on, a flick of it switches beast, like
+// a mouse flick. X / RB / RT strike (with the left stick pushed sideways: a side cut), LB / LT held parry, A / B jump
+// (locked on: step back) and get up, Y draws or sheathes, R3 or View/Select toggles lock-on, the d-pad's left / right
+// switch beast, Start / Menu pauses. On the title and game-over screens A starts; in the pause menu B or Start resumes.
+// Hits and parries rumble the pad where the browser can.
+const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: false, sprint: false };
+(function gamepadInput() {
+  const BT = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, LEFT: 14, RIGHT: 15 };
+  const DZ = 0.18, prev = [];
+  let flickArmed = true, lastShake = 0;
+  // radial dead zone, rescaled so the stick still reaches full speed
+  const stickOf = (x, y) => { const m = Math.hypot(x, y); if (m < DZ) return [0, 0]; const k = Math.min(1, (m - DZ) / (1 - DZ)) / m; return [x * k, y * k]; };
+  const stop = () => { Object.assign(gamepad.stick, { x: 0, y: 0, active: false }); gamepad.parry = false; gamepad.sprint = false; };
+  // keyboard or mouse use hands the on-screen hints back to them
+  const kbm = () => { if (gamepad.active) { gamepad.active = false; document.body.classList.remove('pad'); } };
+  addEventListener('keydown', kbm); addEventListener('mousedown', kbm);
+  addEventListener('gamepaddisconnected', () => { stop(); kbm(); });
+  const visible = id => { const e = $(id); return !!e && e.offsetParent !== null; };
+  gamepad.poll = rdt => {
+    let gp = null;
+    try { for (const p of navigator.getGamepads?.() || []) if (p && p.connected) { if (p.mapping === 'standard') { gp = p; break; } gp = gp || p; } } catch (e) { /* not allowed here */ }
+    if (!gp) { if (gamepad.stick.active || gamepad.parry) stop(); return; }
+    const held = i => { const b = gp.buttons[i]; return !!b && (b.pressed || b.value > 0.5); };
+    const hit = i => held(i) && !prev[i];
+    const [lx, ly] = stickOf(gp.axes[0] || 0, gp.axes[1] || 0), [rx, ry] = stickOf(gp.axes[2] || 0, gp.axes[3] || 0);
+    const any = gp.buttons.some((b, i) => held(i)) || lx || ly || rx || ry;
+    if (any && !gamepad.active) { gamepad.active = true; document.body.classList.add('pad'); }
+    try {
+      if (paused) {
+        stop();
+        if (hit(BT.START) || hit(BT.B)) resumeGame();
+        return;
+      }
+      // title and game-over screens: A (or Start) presses the main button
+      if (game.state === 'title' || visible('startBtn')) {
+        stop();
+        if ((hit(BT.A) || hit(BT.START)) && visible('startBtn')) $('startBtn').click();
+        return;
+      }
+      if (hit(BT.START)) { stop(); pauseGame(); return; }
+      gamepad.stick.x = lx; gamepad.stick.y = ly; gamepad.stick.active = !!(lx || ly);
+      if (hit(BT.L3)) gamepad.sprint = true;
+      if (!gamepad.stick.active) gamepad.sprint = false;
+      gamepad.parry = held(BT.LB) || held(BT.LT);
+      if (hit(BT.X) || hit(BT.RB) || hit(BT.RT)) pressed.add('Attack');
+      if (hit(BT.A) || hit(BT.B)) pressed.add('Space');
+      if (hit(BT.Y)) pressed.add('Draw');
+      if (hit(BT.R3) || hit(BT.VIEW)) { lockOn = !lockOn; saveSettings(); }
+      if (currentTarget()) {
+        if (hit(BT.LEFT)) switchTarget(-1);
+        if (hit(BT.RIGHT)) switchTarget(1);
+        // locked on, the right stick doesn't turn the hero: a push to the side switches beast, once per push
+        if (Math.abs(rx) > 0.7 && flickArmed) { switchTarget(Math.sign(rx)); flickArmed = false; }
+        if (Math.abs(rx) < 0.3) flickArmed = true;
+        if (ry) look(0, ry * 700 * rdt);
+      } else if (rx || ry) look(rx * 900 * rdt, ry * 700 * rdt); // full tilt: about 2.2 rad/s of turn at the default sensitivity
+      // rumble with the camera shake: a hit taken or dealt, a parry
+      if (shake > lastShake + 0.05) gp.vibrationActuator?.playEffect?.('dual-rumble', { duration: 60 + shake * 160, strongMagnitude: Math.min(1, shake * 1.2), weakMagnitude: Math.min(1, shake * 0.8) })?.catch?.(() => {});
+    } finally {
+      lastShake = shake;
+      for (let i = 0; i < gp.buttons.length; i++) prev[i] = held(i);
+    }
+  };
+})();
+
 // ---- touch controls: a floating joystick under the left thumb, a look-pad for the right thumb (drag turns the hero and
 // tilts the camera; locked on, a quick sideways flick switches beast), and buttons for strike, parry, step back, draw,
 // lock-on and pause. They show on phones and tablets, and on any device the moment it is touched.
@@ -3940,37 +4008,44 @@ function updateCamera(dt) {
   css.setProperty('--tex-wear', wear(260, 22));       // big lettering
   css.setProperty('--tex-wear-soft', wear(110, 10));  // buttons and small panels
 })();
-const setBar = (el, v) => { el.style.clipPath = `inset(0 ${(100 - clamp(v, 0, 1) * 100).toFixed(2)}% 0 0)`; };
+// The HUD is updated every frame, but a DOM write is never free: textContent always replaces the text node, and any
+// change re-runs style and layout for the HUD. So the elements are looked up once, and a value is written only when it
+// differs from the last one written.
+const hudEl = new Map();
+const H = (id, sel) => { const k = sel ? id + ' ' + sel : id; let e = hudEl.get(k); if (!e) hudEl.set(k, e = sel ? $(id).querySelector(sel) : $(id)); return e; };
+const putText = (el, s) => { if (el.__text !== s) { el.__text = s; el.textContent = s; } };
+const putStyle = (el, k, v) => { const c = el.__css || (el.__css = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } };
+const setBar = (el, v) => putStyle(el, 'clipPath', `inset(0 ${(100 - clamp(v, 0, 1) * 100).toFixed(1)}% 0 0)`);
 function updateHUD(dt) {
   P.ghostHp = damp(P.ghostHp, P.hp, 3, dt);
-  setBar($('php').querySelector('.fill'), P.hp / P.maxHp);
-  setBar($('php').querySelector('.ghost'), P.ghostHp / P.maxHp);
-  setBar($('pst').querySelector('.fill'), P.st / P.maxSt);
-  $('stance').textContent = P.state === 'down' ? (P.t > 0.7 ? 'KNOCKED DOWN — SPACE TO RISE' : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : 'UNARMED — PRESS CTRL');
+  setBar(H('php', '.fill'), P.hp / P.maxHp);
+  setBar(H('php', '.ghost'), P.ghostHp / P.maxHp);
+  setBar(H('pst', '.fill'), P.st / P.maxSt);
+  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? 'KNOCKED DOWN — SPACE TO RISE' : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
   const tgt = currentTarget() || beasts.find(e => !e.dead && e.state !== 'wait');
-  const eb = $('ebox');
+  const eb = H('ebox');
   if (tgt && game.state !== 'title') {
-    eb.style.opacity = 1;
+    putStyle(eb, 'opacity', '1');
     tgt.ghostHp = damp(tgt.ghostHp, tgt.hp, 3, dt);
-    setBar($('ebar').querySelector('.fill'), tgt.hp / tgt.maxHp);
-    setBar($('ebar').querySelector('.ghost'), tgt.ghostHp / tgt.maxHp);
-    $('ename').textContent = tgt.name;
-  } else eb.style.opacity = 0;
+    setBar(H('ebar', '.fill'), tgt.hp / tgt.maxHp);
+    setBar(H('ebar', '.ghost'), tgt.ghostHp / tgt.maxHp);
+    putText(H('ename'), tgt.name);
+  } else putStyle(eb, 'opacity', '0');
   // a small gold chevron over the locked beast's head
-  if (touch.enabled) $('touch').style.visibility = game.state === 'title' || !$('overlay').classList.contains('hidden') ? 'hidden' : '';
-  if (touch.enabled) { $('bDodge').textContent = currentTarget() ? 'STEP' : 'JUMP'; $('bLock').classList.toggle('lit', lockOn); $('bDraw').textContent = P.drawn ? 'SHEATHE' : 'DRAW'; }
-  const lm = $('lockmark'), lt = currentTarget();
+  if (touch.enabled) putStyle(H('touch'), 'visibility', game.state === 'title' || !H('overlay').classList.contains('hidden') ? 'hidden' : '');
+  if (touch.enabled) { putText(H('bDodge'), currentTarget() ? 'STEP' : 'JUMP'); H('bLock').classList.toggle('lit', lockOn); putText(H('bDraw'), P.drawn ? 'SHEATHE' : 'DRAW'); }
+  const lm = H('lockmark'), lt = currentTarget();
   if (lt && game.state !== 'title') {
     const v = tmpV2.set(lt.pos.x, groundH(lt.pos.x, lt.pos.z) + 2.6 * lt.s, lt.pos.z).project(camera);
     const x = (v.x * 0.5 + 0.5) * innerWidth, y = (-v.y * 0.5 + 0.5) * innerHeight + Math.sin(time * 5) * 3;
-    lm.style.transform = `translate(${x - 6}px,${y - 12}px) rotate(45deg)`; lm.style.opacity = v.z < 1 ? 1 : 0;
-  } else lm.style.opacity = 0;
-  const c = $('combo');
-  if (P.combo >= 2) { c.querySelector('.n').textContent = P.combo + '×'; c.querySelector('.t').textContent = 'CHAIN'; c.style.opacity = Math.min(1, P.comboT); }
-  else c.style.opacity = 0;
+    putStyle(lm, 'transform', `translate(${(x - 6).toFixed(1)}px,${(y - 12).toFixed(1)}px) rotate(45deg)`); putStyle(lm, 'opacity', v.z < 1 ? '1' : '0');
+  } else putStyle(lm, 'opacity', '0');
+  const c = H('combo');
+  if (P.combo >= 2) { putText(H('combo', '.n'), P.combo + '×'); putText(H('combo', '.t'), 'CHAIN'); putStyle(c, 'opacity', Math.min(1, P.comboT).toFixed(2)); }
+  else putStyle(c, 'opacity', '0');
   vignetteA = Math.max(0, vignetteA - dt * 2.5);
   const low = P.hp / P.maxHp < 0.3 && P.state !== 'dead' ? 0.25 + Math.sin(time * 5) * 0.1 : 0;
-  vignette.style.opacity = Math.max(vignetteA * 0.8, low);
+  putStyle(vignette, 'opacity', Math.max(vignetteA * 0.8, low).toFixed(3));
 }
 
 // ============================================================ main loop
@@ -3993,8 +4068,17 @@ function updateBanners() {
 // front of it — and the costly sky is shaded behind everything. So each frame first lays down depth for every opaque
 // surface with a trivial colourless shader, and only then renders for real: the depth test now rejects every hidden
 // fragment before its shader runs, so each pixel is shaded exactly once. The picture is identical.
-const depthMats = [THREE.FrontSide, THREE.BackSide, THREE.DoubleSide].map(side =>
-  new THREE.MeshBasicMaterial({ colorWrite: false, side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })); // nudged back so the real pass always wins ties
+// One depth material per side × kind of mesh. three.js keeps one compiled program per material; when the same material
+// is drawn on a plain mesh and then an instanced one (or one with instance colours, or morph targets), it has to work
+// out the program again for every switch — parameters, cache key strings and all — which cost more CPU time and garbage
+// than the pre-pass's draws themselves.
+const depthMats = new Map();
+const depthMat = o => {
+  const k = o.material.side * 8 + (o.isInstancedMesh ? 1 : 0) + (o.instanceColor ? 2 : 0) + (o.geometry.morphAttributes.position ? 4 : 0);
+  let m = depthMats.get(k);
+  if (!m) depthMats.set(k, m = new THREE.MeshBasicMaterial({ colorWrite: false, side: o.material.side, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })); // nudged back so the real pass always wins ties
+  return m;
+};
 renderer.shadowMap.autoUpdate = false; // the frame is rendered in two passes; the shadow map only needs one update
 const prepassed = []; let shadowFrame = 0;
 // ---- light shafts (volumetric light in screen space, after GPU Gems 3, ch. 13)
@@ -4069,10 +4153,14 @@ function sortLayers() {
     if (!o.isMesh && !o.isPoints && !o.isLine) return;
     const m = o.material;
     if (o.isMesh && !m.transparent && !m.isShaderMaterial && m.depthWrite && m.depthTest && !m.userData.noPrepass) {
-      o.layers.set(0); prepassList.push(o);
       let ch = false; for (let p = o; p; p = p.parent) if (p.userData.occluder) { ch = true; break; }
       if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
-      if (ch || (!o.isInstancedMesh && o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() > 0.8)) o.layers.enable(OCC);
+      const big = !o.isInstancedMesh && o.geometry.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() > 0.8;
+      // The pre-pass pays off for large surfaces only. The hero and the beasts cover little of the screen, and the main
+      // pass already draws opaque things front to back, so pre-drawing their ~160 parts saved almost no shading for a
+      // lot of draw calls; the same for small loose props. They go straight to the main pass.
+      if (ch || (!big && !o.isInstancedMesh)) o.layers.set(1); else { o.layers.set(0); prepassList.push(o); }
+      if (ch || big) o.layers.enable(OCC);
     } else o.layers.set(1); // transparent things, particles, lightning, sky, barrier: main pass only
   });
   sortedFor = scene.children.length; sortAge = 0;
@@ -4080,7 +4168,7 @@ function sortLayers() {
 function drawFrame() {
   if (scene.children.length !== sortedFor || ++sortAge > 60) sortLayers();
   prepassed.length = 0;
-  for (const o of prepassList) { if (!o.parent) continue; const m = o.material; prepassed.push(o, m); o.material = depthMats[m.side]; }
+  for (const o of prepassList) { if (!o.parent) continue; prepassed.push(o, o.material); o.material = o.userData.depthMat || (o.userData.depthMat = depthMat(o)); }
   camera.layers.set(0);
   renderer.render(scene, camera);
   for (let i = 0; i < prepassed.length; i += 2) prepassed[i].material = prepassed[i + 1];
@@ -4173,7 +4261,7 @@ function updatePerf(dt) {
 function loop(now) {
   requestAnimationFrame(loop);
   const rdt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (paused) { Weather.silence(); drawFrame(); pressed.clear(); return; }
+  if (paused) { gamepad.poll(rdt); Weather.silence(); drawFrame(); pressed.clear(); return; }
   tick(rdt);
   adaptResolution((now - prevNow) / 1000); prevNow = now;
   if (!window.__noRender) { GPUT?.begin(); drawFrame(); GPUT?.end(); } // debug: __noRender = true keeps the page responsive in software-rendered tests
@@ -4182,6 +4270,7 @@ function loop(now) {
 }
 // one step of the world, without drawing (rdt: real seconds; dt: game seconds, slowed by hit-stop and slow motion)
 function tick(rdt) {
+  gamepad.poll(rdt);
   let dt = rdt;
   if (hitStop > 0) { hitStop -= rdt; dt *= 0.06; }
   else if (slowMo > 0) { slowMo -= rdt; dt *= 0.35; }
