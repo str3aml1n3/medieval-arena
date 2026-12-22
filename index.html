@@ -105,6 +105,10 @@
   body.touch .k-touch { display:grid !important; }
   body.touch .k-desk { display:none !important; }
   body:not(.ctl-gothic) .k-gothic, body.ctl-gothic .k-classic { display:none !important; }
+  .k-pad { display:none !important; }
+  body.pad:not(.touch) .k-pad { display:grid !important; }
+  body.pad:not(.touch) .k-desk { display:none !important; }
+  body.pad:not(.touch) #help { display:none !important; }
   /* ---- portrait phones: joystick bottom-left, the rest of the screen is one gesture area */
   #gest { position:absolute; width:64px; height:64px; margin:-32px 0 0 -32px; border-radius:50%; border:2px solid rgba(240,215,160,.6); opacity:0; pointer-events:none; transform:scale(.6); transition:opacity .12s, transform .12s, border-color .12s, background .12s; }
   #gest.on { opacity:1; transform:scale(1); }
@@ -274,6 +278,16 @@
       <button id="ctlBtn" class="ghostbtn">CONTROLS</button>
     </div>
     <div id="pctl">
+      <div class="keys k-pad">
+        <span>Left stick</span><span>move · click it to run</span>
+        <span>Right stick</span><span>look · locked on: push sideways to switch beast</span>
+        <span>X / RB / RT</span><span>strike · with the left stick to the side: a side cut</span>
+        <span>LB / LT</span><span>hold: parry</span>
+        <span>A / B</span><span>jump (locked on: step back) · get up</span>
+        <span>Y</span><span>draw / sheathe sword</span>
+        <span>R3 / View</span><span>lock-on · d-pad ← / → switches beast</span>
+        <span>Start</span><span>pause</span>
+      </div>
       <div class="keys k-desk k-classic">
         <span>W / S</span><span>forward / back</span>
         <span>A / D</span><span>turn (strafe when locked on) · Q / E strafe · Shift runs</span>
@@ -352,6 +366,14 @@
       <span>PARRY</span><span>hold to guard</span>
       <span>STEP / JUMP</span><span>step back when locked on, else jump · get up</span>
       <span>DRAW · LOCK</span><span>sword · lock-on</span>
+    </div>
+    <div class="keys k-pad">
+      <span>Sticks</span><span>move (click: run) · look</span>
+      <span>X / RB</span><span>strike (draws the sword) · again as the blade glints: combo · + stick sideways: side cut</span>
+      <span>LB / LT</span><span>hold: parry</span>
+      <span>A</span><span>jump · locked on: step back · get up</span>
+      <span>R3</span><span>lock-on · right stick sideways: switch beast</span>
+      <span>Start</span><span>menu</span>
     </div>
     <div class="keys k-desk k-classic">
       <span>W A S D</span><span>move &amp; turn · Q / E strafe</span>
