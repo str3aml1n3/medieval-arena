@@ -1630,7 +1630,7 @@ const Daylight = (() => {
   let fixed = q.has('hour') ? parseFloat(q.get('hour')) : null;
   const st = { hour: 12, day: 1, dusk: 0, night: 0, torch: 1, sunI: 2.75, fillI: 1.1, hemiI: 0.55, fog: new THREE.Color(0x8e9296), fogWet: new THREE.Color(0x676d71) };
   const SUN_C = new THREE.Color(0xffeccc), DUSK_C = new THREE.Color(0xff9a55), MOON_C = new THREE.Color(0x9fb4e0);
-  const HEMI_DAY = new THREE.Color(0xcfe0ff), HEMI_NIGHT = new THREE.Color(0x3a4a6e), GROUND_DAY = new THREE.Color(0x6a5a40), GROUND_NIGHT = new THREE.Color(0x1c1914);
+  const HEMI_DAY = new THREE.Color(0xcfe0ff), HEMI_NIGHT = new THREE.Color(0x46588a), GROUND_DAY = new THREE.Color(0x6a5a40), GROUND_NIGHT = new THREE.Color(0x1c1914);
   const FOG_DAY = new THREE.Color(0x8e9296), FOG_NIGHT = new THREE.Color(0x141922), FOG_DUSK = new THREE.Color(0x9a7f70);
   const moon = new V3();
   function update() {
@@ -1640,7 +1640,7 @@ const Daylight = (() => {
     const el = Math.sin((h - 6) / 12 * Math.PI) * 0.95;         // sun elevation (rad): about 54° at noon, -54° at midnight
     const az = (h / 24) * Math.PI * 2 + 0.6;
     SUN_DIR.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
-    moon.set(-SUN_DIR.x, Math.max(0.25, -SUN_DIR.y), -SUN_DIR.z).normalize();
+    moon.set(-SUN_DIR.x, Math.max(0.6, -SUN_DIR.y), -SUN_DIR.z).normalize(); // kept high, so the palisade never shades the whole floor
     st.day = smoothstep(-0.14, 0.22, SUN_DIR.y); st.night = 1 - st.day;
     st.dusk = Math.exp(-(((SUN_DIR.y - 0.04) / 0.16) ** 2));
     // one directional light: the sun while it is up, the moon after it sets (it is dim around the switch, so no pop)
@@ -1649,9 +1649,10 @@ const Daylight = (() => {
       st.sunI = 2.75 * smoothstep(0.0, 0.2, SUN_DIR.y);
     } else {
       sun.position.copy(moon).multiplyScalar(60); sun.color.copy(MOON_C);
-      st.sunI = 0.95 * smoothstep(0.0, 0.18, -SUN_DIR.y);
+      st.sunI = 1.45 * smoothstep(0.0, 0.18, -SUN_DIR.y); // a bright moon: the fight has to stay readable at night
     }
-    st.fillI = 1.1 * lerp(0.2, 1, st.day); st.hemiI = 0.55 * lerp(0.55, 1, st.day); // moonlit nights: dark, but you can still fight
+    // moonlit nights: dark, but you can still read the fight; the cold back light keeps rims on the hero and the beasts
+    st.fillI = 1.1 * lerp(0.5, 1, st.day); st.hemiI = 0.55 * lerp(0.95, 1, st.day);
     hemi.color.copy(HEMI_NIGHT).lerp(HEMI_DAY, st.day); hemi.groundColor.copy(GROUND_NIGHT).lerp(GROUND_DAY, st.day);
     st.fog.copy(FOG_NIGHT).lerp(FOG_DAY, st.day).lerp(FOG_DUSK, st.dusk * 0.55);
     st.fogWet.copy(FOG_NIGHT).lerp(new THREE.Color(0x676d71), st.day);
@@ -3674,7 +3675,7 @@ addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 2 && mouseR) { mouseR = false; if (gothic()) spaceUp(); } if (e.button === 0 && mouseL) { mouseL = false; actionRelease(); } });
 addEventListener('contextmenu', e => e.preventDefault());
-let camYaw = Math.PI, camPitch = 0.3, camDist = 4.8, lookBack = false;
+let camYaw = Math.PI, camPitch = 0.3, camDist = 4.8, lookBack = false, camSide = 0;
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
   const mx = e.movementX, my = e.movementY;
@@ -3844,12 +3845,16 @@ function updateCamera(dt) {
   lookBack = back;
   camYaw = snap ? wantYaw : dampAng(camYaw, wantYaw, target ? 7 : 5, dt);
   const hor = camDist * Math.cos(camPitch), h = 1.55 + camDist * Math.sin(camPitch) + P.jy * 0.5; // the camera rises a little with a jump
-  const cp = new V3(P.pos.x - Math.sin(camYaw) * hor, h, P.pos.z - Math.cos(camYaw) * hor);
+  // locked on, the camera eases over the hero's right shoulder, so the beast shows beside him instead of behind him
+  camSide += ((target ? 1.35 : 0) - camSide) * (1 - Math.exp(-3 * dt));
+  const sideV = new V3(-Math.cos(camYaw), 0, Math.sin(camYaw)).multiplyScalar(camSide);
+  const cp = new V3(P.pos.x - Math.sin(camYaw) * hor, h, P.pos.z - Math.cos(camYaw) * hor).add(sideV);
   const rl = Math.hypot(cp.x, cp.z);
   if (rl > 18.0) { cp.x *= 18.0 / rl; cp.z *= 18.0 / rl; }
   cp.y = Math.max(cp.y, groundH(cp.x, cp.z) + 0.4); // below level the camera hugs the ground and tilts its gaze up instead
   const gazeUp = clamp((0.12 - camPitch) * 1.9, 0, 1.38);
   const look = new V3(P.pos.x, 1.45 + P.jy * 0.6, P.pos.z).addScaledVector(new V3(Math.sin(camYaw), 0, Math.cos(camYaw)), 1.2);
+  look.add(sideV);
   if (target) look.lerp(new V3(target.pos.x, 1.2, target.pos.z), 0.22 * (1 - gazeUp / 1.38));
   look.y += Math.tan(gazeUp) * (hor + 1.2);
   if (snap) { camLook.copy(look); camera.position.copy(cp); }
