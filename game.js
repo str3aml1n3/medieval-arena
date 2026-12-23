@@ -3531,11 +3531,16 @@ function onBeastDeath() {
     setTimeout(() => showMsg('VICTORY', 'catch your breath', 3), 600);
   }
 }
+// the furthest round ever reached, kept in this browser: the game-over card shows it, and marks a new one
+let bestRound = 0; try { bestRound = +localStorage.getItem('arena-best') || 0; } catch (e) { /* storage unavailable */ }
 function onPlayerDeath() {
   game.state = 'dead'; game.deadT = 0;
+  const prevBest = bestRound, newBest = game.round > prevBest;
+  if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
+  const bestTag = newBest ? (prevBest ? ` · <span class="newbest">NEW BEST</span>` : '') : ` · BEST ${toRoman(prevBest)}`;
   SFX.thud();
   setTimeout(() => {
-    showOverlay(`<div class="logo small"><img class="emblem" src="icon-512.png" alt=""></div><h1>YOU HAVE FALLEN</h1><div class="tag">REACHED ROUND ${toRoman(game.round)}</div>
+    showOverlay(`<div class="logo small"><img class="emblem" src="icon-512.png" alt=""></div><h1>YOU HAVE FALLEN</h1><div class="tag">REACHED ROUND ${toRoman(game.round)}${bestTag}</div>
       <p>Watch the eyes: they flare before every strike. Parry the pecks, step back from the charge, then punish the recovery.</p>
       <button id="startBtn">FIGHT AGAIN</button>`);
   }, 2200);
