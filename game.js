@@ -4026,6 +4026,7 @@ const H = (id, sel) => { const k = sel ? id + ' ' + sel : id; let e = hudEl.get(
 const putText = (el, s) => { if (el.__text !== s) { el.__text = s; el.textContent = s; } };
 const putStyle = (el, k, v) => { const c = el.__css || (el.__css = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } };
 const setBar = (el, v) => putStyle(el, 'clipPath', `inset(0 ${(100 - clamp(v, 0, 1) * 100).toFixed(1)}% 0 0)`);
+const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge']); let threatEls = null;
 function updateHUD(dt) {
   P.ghostHp = damp(P.ghostHp, P.hp, 3, dt);
   setBar(H('php', '.fill'), P.hp / P.maxHp);
@@ -4050,6 +4051,20 @@ function updateHUD(dt) {
     const x = (v.x * 0.5 + 0.5) * innerWidth, y = (-v.y * 0.5 + 0.5) * innerHeight + Math.sin(time * 5) * 3;
     putStyle(lm, 'transform', `translate(${(x - 6).toFixed(1)}px,${(y - 12).toFixed(1)}px) rotate(45deg)`); putStyle(lm, 'opacity', v.z < 1 ? '1' : '0');
   } else putStyle(lm, 'opacity', '0');
+  // off-screen danger: a beast winding up (or mid-) attack outside the view, or behind the camera, gets a red chevron
+  // at the screen edge in its direction, pulsing faster as the strike nears
+  const th = threatEls || (threatEls = [...document.querySelectorAll('.threat')]); let ti = 0;
+  if (game.state === 'play' && P.state !== 'dead') for (const e of beasts) {
+    if (ti >= th.length || e.dead || !THREAT_STATES.has(e.state)) continue;
+    const v = tmpV2.set(e.pos.x, groundH(e.pos.x, e.pos.z) + 1.2 * e.s, e.pos.z).project(camera);
+    const behind = v.z > 1; if (!behind && Math.abs(v.x) < 0.92 && Math.abs(v.y) < 0.92) continue; // on screen: it's visible already
+    let dx = behind ? -v.x : v.x, dy = behind ? -v.y : v.y; if (behind && Math.hypot(dx, dy) < 0.05) dy = -1;
+    const k = 0.86 / Math.max(Math.abs(dx), Math.abs(dy)); dx *= k; dy *= k;
+    const x = (dx * 0.5 + 0.5) * innerWidth, y = (-dy * 0.5 + 0.5) * innerHeight, ang = Math.atan2(-dy, dx) * 180 / Math.PI - 45;
+    const el = th[ti++]; putStyle(el, 'transform', `translate(${(x - 11).toFixed(0)}px,${(y - 11).toFixed(0)}px) rotate(${ang.toFixed(0)}deg)`);
+    putStyle(el, 'opacity', (0.8 + 0.2 * Math.sin(time * (e.state.endsWith('Wind') ? 14 : 24))).toFixed(2));
+  }
+  for (; ti < th.length; ti++) putStyle(th[ti], 'opacity', '0');
   const c = H('combo');
   if (P.combo >= 2) { putText(H('combo', '.n'), P.combo + '×'); putText(H('combo', '.t'), 'CHAIN'); putStyle(c, 'opacity', Math.min(1, P.comboT).toFixed(2)); }
   else putStyle(c, 'opacity', '0');
