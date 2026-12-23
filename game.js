@@ -3533,6 +3533,7 @@ function onBeastDeath() {
 }
 // the furthest round ever reached, kept in this browser: the game-over card shows it, and marks a new one
 let bestRound = 0; try { bestRound = +localStorage.getItem('arena-best') || 0; } catch (e) { /* storage unavailable */ }
+if (bestRound > 0 && $('titleBest')) $('titleBest').textContent = 'YOUR BEST · ROUND ' + toRoman(bestRound); // on the title card
 function onPlayerDeath() {
   game.state = 'dead'; game.deadT = 0;
   const prevBest = bestRound, newBest = game.round > prevBest;
