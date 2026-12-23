@@ -12,7 +12,8 @@ THREE_TGZ = f'https://registry.npmjs.org/three/-/three-{THREE_VER}.tgz'
 SF_URL = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/'
 SF_MIRRORS = [SF_URL, 'https://cdn.jsdelivr.net/gh/gleitz/midi-js-soundfonts@gh-pages/FluidR3_GM/']
 FILES = ['index.html', 'game.js', 'version.js', 'favicon.ico', 'apple-touch-icon.png', 'icon-512.png',
-         'models/hero.glb', 'models/thornbeak.glb']
+         'models/hero.glb', 'models/thornbeak.glb',
+         *(f'textures/hero-{n}.jpg' for n in ('quilt', 'wool', 'leather', 'boot', 'steel', 'mail'))]
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 strict = '--strict' in sys.argv

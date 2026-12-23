@@ -1,16 +1,19 @@
 """Procedurally builds the hero (an original medieval sell-sword) in Blender and exports glTF.
 
 Run:  blender --background --factory-startup --python tools/build_hero.py -- models/hero.glb [preview_dir]
-Without Blender installed: python3.11 -m venv v && v/bin/pip install 'bpy==4.2.*' && v/bin/python tools/build_hero.py -- models/hero.glb
+Without Blender installed: python3.13 -m venv v && v/bin/pip install 'bpy==5.3.*' && v/bin/python tools/build_hero.py -- models/hero.glb
 
 Built in game space (Y up, +Z forward), converted to Blender axes on the fly. Every part hangs off a
 named empty whose offset matches the rig in game.js (Hips, Spine, Neck, Head, Shoulder/Elbow/Hand L/R,
-Hip/Knee L/R). The sword (grip at origin, blade along +Z) and scabbard are separate root nodes so the
+Hip/Knee L/R). The head itself isn't here: game.js sculpts it (buildFace) and hangs it on the Head joint. The sword (grip at origin, blade along +Z) and scabbard are separate root nodes so the
 game can move the sword between hand and hip.
 
 Realism pass: large panels are subdivided, then Cycles bakes ambient occlusion into the vertex colours
 (creases, armpits and overlaps get real contact shadow), and the colours are weathered: grime noise,
 road dust creeping up the legs, and rust gathering in the crevices of the steel and iron.
+
+Every part carries texture coordinates that wrap round it without a break, at a fixed number of repeats per metre for each
+material (REPEAT), so the game can lay its normal maps (textures/hero-*.jpg, made by tools/build_normals.py) over them.
 """
 import bpy, bmesh, math, random, sys, os
 from mathutils import Vector, Matrix, noise
@@ -30,7 +33,9 @@ def G(v):
 
 
 # ------------------------------------------------------------------ materials (named; the game swaps in its own)
-MAT_ORDER = ['Skin', 'Leather', 'Cloth', 'Sash', 'Boot', 'Hair', 'Steel', 'Iron', 'Metal', 'Eye', 'Mail']
+MAT_ORDER = ['Leather', 'Cloth', 'Hose', 'Sash', 'Boot', 'Brig', 'Steel', 'Iron', 'Brass', 'Metal', 'Mail']
+# how often each material's texture repeats per metre
+REPEAT = {'Leather': 5.0, 'Cloth': 5.0, 'Hose': 7.0, 'Sash': 6.0, 'Boot': 4.5, 'Brig': 5.0, 'Steel': 4.5, 'Iron': 6.0, 'Brass': 6.0, 'Metal': 4.0, 'Mail': 9.0}
 MATS = {}
 
 
@@ -50,16 +55,16 @@ def make_mat(name, color, rough, metal=0.0):
     MATS[name] = m
 
 
-make_mat('Skin', (0.48, 0.3, 0.21), 0.7)
 make_mat('Leather', (0.085, 0.045, 0.022), 0.8)
-make_mat('Cloth', (0.05, 0.05, 0.035), 0.95)
-make_mat('Sash', (0.22, 0.03, 0.02), 0.9)
+make_mat('Cloth', (0.13, 0.11, 0.075), 0.95)
+make_mat('Hose', (0.045, 0.045, 0.035), 0.95)
+make_mat('Brig', (0.04, 0.026, 0.018), 0.75)
+make_mat('Brass', (0.42, 0.29, 0.11), 0.45, metal=0.9)
+make_mat('Sash', (0.1, 0.012, 0.009), 0.9)
 make_mat('Boot', (0.03, 0.017, 0.008), 0.78)
-make_mat('Hair', (0.03, 0.017, 0.01), 0.95)
 make_mat('Steel', (0.36, 0.38, 0.41), 0.5, metal=0.8)
 make_mat('Iron', (0.12, 0.12, 0.13), 0.62, metal=0.7)
 make_mat('Metal', (0.6, 0.63, 0.67), 0.3, metal=1.0)
-make_mat('Eye', (0.02, 0.02, 0.02), 0.35)
 make_mat('Mail', (0.2, 0.21, 0.23), 0.55, metal=0.75)
 
 
@@ -68,13 +73,15 @@ class Part:
     def __init__(self):
         self.bm = bmesh.new()
         self.col = self.bm.verts.layers.float_color.new('Col')
+        self.uv = self.bm.loops.layers.uv.new('UVMap')
 
-    def add(self, verts, faces, mat, tints):
+    def add(self, verts, faces, mat, tints, uvs=None):
+        """uvs: per face, one (u, v) per corner, in texture repeats; without it the part is box-projected."""
         vs = []
         for p, t in zip(verts, tints):
             v = self.bm.verts.new(G(p)); v[self.col] = (t, t, t, 1.0); vs.append(v)
-        mi = MAT_ORDER.index(mat)
-        for f in faces:
+        mi = MAT_ORDER.index(mat); rep = REPEAT[mat]
+        for k, f in enumerate(faces):
             if len(set(f)) < 3:
                 continue
             try:
@@ -82,6 +89,13 @@ class Part:
             except ValueError:
                 continue
             face.material_index = mi; face.smooth = True
+            if uvs:
+                for lp, uv in zip(face.loops, uvs[k]):
+                    lp[self.uv].uv = uv
+            else:
+                q = [verts[i] for i in f]; n = (q[1] - q[0]).cross(q[2] - q[0]); ax = max(range(3), key=lambda m: abs(n[m]))
+                for lp, c in zip(face.loops, q):
+                    lp[self.uv].uv = [(c.z, c.y), (c.x, c.z), (c.x, c.y)][ax][0] * rep, [(c.z, c.y), (c.x, c.z), (c.x, c.y)][ax][1] * rep
 
 
 def frames(path, up_hint):
@@ -105,8 +119,12 @@ def resample(rows, n):
 
 def tube(part, path, radii, mat, n=16, tip=None, cap=True, up_hint=V(0, 0, 1), tint=1.0, mod=None, grad=(1.0, 1.0), endcap=True):
     fr = frames(path, up_hint)
-    verts, faces, tints = [], [], []
-    L = len(path)
+    verts, faces, tints, uvs = [], [], [], []
+    L = len(path); rep = REPEAT[mat]
+    around = max(1, round(TAU * sum(rx + ry for rx, ry in radii) / (2 * L) * rep))  # whole repeats, so it closes
+    vv = [0.0]
+    for p, q in zip(path, path[1:]):
+        vv.append(vv[-1] + (q - p).length * rep)
     for i, (p, (s, u)) in enumerate(zip(path, fr)):
         rx, ry = radii[i]
         g = grad[0] + (grad[1] - grad[0]) * i / max(1, L - 1)
@@ -119,18 +137,21 @@ def tube(part, path, radii, mat, n=16, tip=None, cap=True, up_hint=V(0, 0, 1), t
         for j in range(n):
             a, b = i * n + j, i * n + (j + 1) % n
             faces.append((a, b, b + n, a + n))
+            u0, u1 = j / n * around, (j + 1) / n * around
+            uvs.append(((u0, -vv[i]), (u1, -vv[i]), (u1, -vv[i + 1]), (u0, -vv[i + 1])))
+    disc = lambda i, j: (math.cos(TAU * j / n) * radii[i][0] * rep, math.sin(TAU * j / n) * radii[i][1] * rep)
     t0 = tint(0, 0) if callable(tint) else tint
     if cap:
         c = len(verts); verts.append(path[0].copy()); tints.append(t0 * grad[0])
         for j in range(n):
-            faces.append((c, (j + 1) % n, j))
+            faces.append((c, (j + 1) % n, j)); uvs.append(((0, 0), disc(0, j + 1), disc(0, j)))
     if endcap:
         end = tip if tip is not None else path[-1].copy()
         c = len(verts); verts.append(end); tints.append(t0 * grad[1])
         base = (L - 1) * n
         for j in range(n):
-            faces.append((base + j, base + (j + 1) % n, c))
-    part.add(verts, faces, mat, tints)
+            faces.append((base + j, base + (j + 1) % n, c)); uvs.append((disc(-1, j), disc(-1, j + 1), (0, 0)))
+    part.add(verts, faces, mat, tints, uvs)
 
 
 def ellipsoid(part, center, radii, mat, seg=20, rings=14, deform=None, rot=None, tint=1.0):
@@ -159,122 +180,142 @@ def ellipsoid(part, center, radii, mat, seg=20, rings=14, deform=None, rot=None,
     part.add(verts, faces, mat, tints)
 
 
-def torus(part, center, R, r, mat, n_around=28, n_sides=8, tint=1.0, squash=1.0):
-    """Ring around the Y axis; R = (rx, rz) of the ring, r = tube radius."""
-    verts, faces, tints = [], [], []
-    for i in range(n_around):
-        a = TAU * i / n_around
-        c = V(math.sin(a) * R[0], 0, math.cos(a) * R[1])
-        out = V(math.sin(a), 0, math.cos(a))
-        for j in range(n_sides):
-            b = TAU * j / n_sides
-            verts.append(center + c + out * (math.cos(b) * r) + V(0, math.sin(b) * r * squash, 0)); tints.append(tint)
-    for i in range(n_around):
-        for j in range(n_sides):
-            a = i * n_sides + j; b = i * n_sides + (j + 1) % n_sides
-            a2 = ((i + 1) % n_around) * n_sides + j; b2 = ((i + 1) % n_around) * n_sides + (j + 1) % n_sides
-            faces.append((a, b, b2, a2))
-    part.add(verts, faces, mat, tints)
+def section(a, rx, rf, rb, pw=2.0):
+    """Point of a body cross-section at angle a (0 = front): half width rx, depth rf in front and rb behind. pw above 2
+    squares it off, the way a rib cage is."""
+    s, c = math.sin(a), math.cos(a)
+    k = (abs(s) ** pw + abs(c) ** pw) ** (-1 / pw)
+    return s * rx * k, c * k * (rf if c > 0 else rb)
 
 
-def plate(part, top, down, width, length, thick, mat, out=V(0, 0, 1), flare=1.25, tint=1.0, segs=4):
-    """Flat hanging panel (tasset / strap) from `top` along `down`."""
-    d = down.normalized()
-    path = [top + d * (length * i / segs) for i in range(segs + 1)]
-    radii = [(width / 2 * (1 + (flare - 1) * i / segs), thick) for i in range(segs + 1)]
-    tube(part, path, radii, mat, n=8, up_hint=out, tint=tint)
+def smooth_rows(rows, n):
+    """n rows on a smooth curve (Catmull-Rom) through the given ones, evenly spaced along the table."""
+    out = []
+    for q in range(n):
+        x = q / (n - 1) * (len(rows) - 1); k = min(len(rows) - 2, int(x)); t = x - k
+        p0, p1, p2, p3 = rows[max(0, k - 1)], rows[k], rows[k + 1], rows[min(len(rows) - 1, k + 2)]
+        out.append(tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3) for a, b, c, d in zip(p0, p1, p2, p3)))
+    return out
 
 
-def curtain(part, cy, y0, y1, r0, r1, a0, a1, mat, rows=8, cols=24, depth=(1.0, 1.0), mod=None, tint=1.0, thick=0.006):
-    """Partial cylinder sheet hanging from y0 (radius r0) to y1 (radius r1), angles a0..a1 (0 = front, +Z).
-    Built as a thin closed shell so it shades correctly from both sides. depth scales the z radius."""
-    verts, faces, tints = [], [], []
-    for layer, off in ((0, 0.0), (1, -thick)):
-        for i in range(rows + 1):
-            u = i / rows; y = y0 + (y1 - y0) * u; r = r0 + (r1 - r0) * u + off
-            for j in range(cols + 1):
+def shell(part, rows, mat, cols=32, n=None, a0=None, a1=None, mod=None, dy=None, thick=0.0, tint=1.0, pw=2.0):
+    """A sheet wrapped round the Y axis: rows of (y, half width, front depth, back depth), top to bottom. All the way
+    round, or from angle a0 to a1. mod(i, j, u, a) scales the radius, dy(u, a) lifts the row (u = 0 top .. 1 hem).
+    With a thickness it gets an inside and closed edges, so it holds up when seen from below."""
+    if n:
+        rows = smooth_rows(rows, n)
+    closed = a0 is None
+    if closed:
+        a0, a1 = 0.0, TAU
+    R, W = len(rows), cols if closed else cols + 1
+    rep = REPEAT[mat]
+    girth = sum((r[1] + (r[2] + r[3]) / 2) / 2 for r in rows) / R * (a1 - a0) * rep
+    around = max(1, round(girth)) if closed else girth
+    vv = [0.0]
+    for p, q in zip(rows, rows[1:]):
+        vv.append(vv[-1] + math.hypot(q[0] - p[0], q[1] - p[1]) * rep)
+    verts, faces, tints, uvs = [], [], [], []
+    for off in ((0.0, -thick) if thick else (0.0,)):
+        for i, (y, rx, rf, rb) in enumerate(rows):
+            u = i / (R - 1)
+            for j in range(W):
                 a = a0 + (a1 - a0) * j / cols
                 k = mod(i, j, u, a) if mod else 1.0
-                verts.append(V(math.sin(a) * r * depth[0] * k, cy + y, math.cos(a) * r * depth[1] * k))
-                tints.append(tint(i, j) if callable(tint) else tint)
-    W = cols + 1; S = (rows + 1) * W
-    for i in range(rows):
+                x, z = section(a, rx * k + off, rf * k + off, rb * k + off, pw)
+                verts.append(V(x, y + (dy(u, a) if dy else 0.0), z))
+                tints.append((tint(i, j, u) if callable(tint) else tint) * (0.6 if off else 1.0))
+    S = R * W
+    U = lambda i, j: (j / cols * around, -vv[i])
+    for i in range(R - 1):
         for j in range(cols):
-            a, b, c, d = i * W + j, i * W + j + 1, (i + 1) * W + j + 1, (i + 1) * W + j
-            faces.append((a, b, c, d)); faces.append((S + d, S + c, S + b, S + a))
-    for i in range(rows):  # side edges
-        faces.append((i * W, (i + 1) * W, S + (i + 1) * W, S + i * W))
-        faces.append((i * W + cols, S + i * W + cols, S + (i + 1) * W + cols, (i + 1) * W + cols))
-    for j in range(cols):  # hem and top edges
-        faces.append((rows * W + j, rows * W + j + 1, S + rows * W + j + 1, S + rows * W + j))
-        faces.append((j, S + j, S + j + 1, j + 1))
-    part.add(verts, faces, mat, tints)
-
-
-def mantle(part, prof, mat, rows=12, cols=72, hem=None, mod=None, tint=1.0, thick=0.008):
-    """Closed sheet all the way round the body. prof(u) -> (y, rx, rz_front, rz_back) for u = 0 (top) .. 1 (hem);
-    hem(a) -> extra drop at angle a (0 = front, +Z), for a cut or dagged edge."""
-    verts, faces, tints = [], [], []
-    for layer, off in ((0, 0.0), (1, -thick)):
-        for i in range(rows + 1):
-            u = i / rows
+            j2 = (j + 1) % W
+            a, b, c, d = i * W + j, i * W + j2, (i + 1) * W + j2, (i + 1) * W + j
+            q = (U(i, j), U(i, j + 1), U(i + 1, j + 1), U(i + 1, j))
+            faces.append((d, c, b, a)); uvs.append(q[::-1])
+            if thick:
+                faces.append((S + a, S + b, S + c, S + d)); uvs.append(q)
+    if thick:
+        e = thick * rep
+        for i in (0, R - 1):
             for j in range(cols):
-                a = TAU * j / cols
-                y, rx, rzf, rzb = prof(u)
-                if hem:
-                    y -= hem(a) * u ** 3  # the cut only shapes the lower edge
-                rz = rzf if math.cos(a) > 0 else rzb
-                rz = rzb + (rzf - rzb) * (0.5 + 0.5 * math.cos(a))
-                k = mod(i, j, u, a) if mod else 1.0
-                verts.append(V(math.sin(a) * (rx + off) * k, y, math.cos(a) * (rz + off) * k))
-                tints.append(tint(i, j, u) if callable(tint) else tint)
-    W = cols; S = (rows + 1) * W
-    for i in range(rows):
-        for j in range(cols):
-            a, b, c, d = i * W + j, i * W + (j + 1) % W, (i + 1) * W + (j + 1) % W, (i + 1) * W + j
-            faces.append((a, b, c, d)); faces.append((S + d, S + c, S + b, S + a))
-    for j in range(cols):  # hem and top edges join the two layers
-        jn = (j + 1) % W
-        faces.append((rows * W + j, rows * W + jn, S + rows * W + jn, S + rows * W + j))
-        faces.append((j, S + j, S + jn, jn))
-    part.add(verts, faces, mat, tints)
+                j2 = (j + 1) % W; q = (i * W + j, i * W + j2, S + i * W + j2, S + i * W + j)
+                (u0, v0), (u1, _) = U(i, j), U(i, j + 1); w = ((u0, v0), (u1, v0), (u1, v0 + e), (u0, v0 + e))
+                faces.append(q if i == 0 else q[::-1]); uvs.append(w if i == 0 else w[::-1])
+        if not closed:
+            for j in (0, cols):
+                for i in range(R - 1):
+                    q = (i * W + j, S + i * W + j, S + (i + 1) * W + j, (i + 1) * W + j); (u0, v0), (_, v1) = U(i, j), U(i + 1, j)
+                    w = ((u0, v0), (u0 + e, v0), (u0 + e, v1), (u0, v1))
+                    faces.append(q if j == 0 else q[::-1]); uvs.append(w if j == 0 else w[::-1])
+    part.add(verts, faces, mat, tints, uvs)
 
 
-def rivet(part, p, r=0.0075, mat='Iron'):
-    ellipsoid(part, p, (r, r, r), mat, seg=6, rings=4)
+def dome(part, center, radii, mat, rot, th_max=1.57, seg=32, rings=10, mod=None, thick=0.004, tint=1.0):
+    """A cupped plate: the top of an ellipsoid down to angle th_max from its pole (local +Y), with a rolled rim."""
+    rep = REPEAT[mat]; verts, faces, tints, uvs = [], [], [], []
+    prof = [(th_max * (k + 1) / rings, 0.0) for k in range(rings)]
+    if thick:  # the rim turns out, back over itself, and in
+        prof += [(th_max, thick * 0.9), (th_max + 0.035, thick * 1.5), (th_max + 0.07, thick * 0.9), (th_max + 0.07, -thick * 0.4), (th_max * 0.9, -thick)]
+    for th, off in prof:
+        for s in range(seg):
+            ph = TAU * s / seg; k = mod(min(th, th_max), ph) if mod else 1.0
+            d = V(math.sin(th) * math.sin(ph), math.cos(th), math.sin(th) * math.cos(ph))
+            verts.append(center + rot @ V(d.x * (radii[0] * k + off), d.y * (radii[1] * k + off), d.z * (radii[2] * k + off))); tints.append(tint)
+    pole = len(verts); verts.append(center + rot @ V(0, radii[1] * (mod(0.0, 0.0) if mod else 1.0), 0)); tints.append(tint)
+    U = lambda r, s: (prof[r][0] * math.sin(TAU * s / seg) * radii[0] * rep, prof[r][0] * math.cos(TAU * s / seg) * radii[2] * rep)
+    for s in range(seg):
+        faces.append((pole, s, (s + 1) % seg)); uvs.append(((0, 0), U(0, s), U(0, s + 1)))
+        for r in range(len(prof) - 1):
+            a, b = r * seg + s, r * seg + (s + 1) % seg
+            faces.append((a, a + seg, b + seg, b)); uvs.append((U(r, s), U(r + 1, s), U(r + 1, s + 1), U(r, s + 1)))
+    part.add(verts, faces, mat, tints, uvs)
 
 
-def buckle(part, p, w=0.026, h=0.022, out=V(0, 0, 1)):
-    """A small rectangular iron buckle frame facing `out`."""
+def ribbon(part, pts, normals, width, thick, mat, closed=False, tint=1.0):
+    """A strap lying along pts, its face turned to the normals: flat inside, softly rounded edges outside."""
+    n = len(pts); rep = REPEAT[mat]; w, t = width / 2, thick
+    prof = [(-w, -t * 0.4), (-w, t * 0.45), (-w * 0.84, t), (0, t * 1.12), (w * 0.84, t), (w, t * 0.45), (w, -t * 0.4)]
+    m = len(prof); verts, faces, tints, uvs = [], [], [], []
+    length = [0.0]
+    for i in range(n if closed else n - 1):
+        length.append(length[-1] + (pts[(i + 1) % n] - pts[i]).length * rep)
+    if closed:
+        f = max(1, round(length[-1])) / length[-1]; length = [x * f for x in length]
+    for i in range(n):
+        a = pts[(i - 1) % n] if closed or i else pts[0]; b = pts[(i + 1) % n] if closed or i < n - 1 else pts[-1]
+        d = (b - a).normalized(); o = (normals[i] - d * normals[i].dot(d)).normalized(); s = o.cross(d)
+        for q, (x, y) in enumerate(prof):
+            verts.append(pts[i] + s * x + o * y); tints.append(tint * (0.8 if q in (0, 1, 5, 6) else 1.0))  # darker, worked edges
+    for i in range(n if closed else n - 1):
+        for q in range(m):
+            q2 = (q + 1) % m; i2 = (i + 1) % n
+            faces.append((i * m + q, i2 * m + q, i2 * m + q2, i * m + q2))
+            x0, x1 = prof[q][0] * rep, (prof[q2][0] if q2 else prof[q][0] - width) * rep
+            uvs.append(((x0, length[i]), (x0, length[i + 1]), (x1, length[i + 1]), (x1, length[i])))
+    if not closed:
+        for i, flip in ((0, False), (n - 1, True)):
+            f = tuple(i * m + q for q in range(m)); f = f[::-1] if flip else f
+            faces.append(f); uvs.append([(prof[k % m][0] * rep, prof[k % m][1] * rep) for k in f])
+    part.add(verts, faces, mat, tints, uvs)
+
+
+def stud(part, p, out, r=0.0046, mat='Brass'):
+    """The domed head of a rivet, facing `out`."""
+    side = (V(0, 1, 0) if abs(out.y) < 0.9 else V(1, 0, 0)).cross(out).normalized(); up = out.cross(side)
+    verts = [p + (side * math.cos(TAU * k / 7) + up * math.sin(TAU * k / 7)) * r * q + out * (r * h) for q, h in ((1.0, -0.35), (0.72, 0.5)) for k in range(7)] + [p + out * r * 0.75]
+    faces = [(k, (k + 1) % 7, 7 + (k + 1) % 7, 7 + k) for k in range(7)] + [(7 + k, 7 + (k + 1) % 7, 14) for k in range(7)]
+    part.add(verts, faces, mat, [1.0] * 15)
+
+
+def buckle(part, p, w=0.026, h=0.022, out=V(0, 0, 1), r=0.0035, mat='Iron'):
+    """A small rectangular buckle frame facing `out`, with its tongue."""
     side = V(0, 1, 0).cross(out).normalized() if abs(out.y) < 0.9 else V(1, 0, 0)
     up = out.cross(side).normalized()
-    corners = [p + side * (sx * w / 2) + up * (sy * h / 2) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    c = [p + side * (sx * w / 2) + up * (sy * h / 2) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     for k in range(4):
-        tube(part, [corners[k], corners[(k + 1) % 4]], [(0.0035, 0.0035)] * 2, 'Iron', n=6, up_hint=out)
-    tube(part, [p - up * (h / 2), p + up * (h / 2)], [(0.0025, 0.0025)] * 2, 'Iron', n=5, up_hint=out)  # tongue
-
-
-# surface modifiers -------------------------------------------------
-def diamond_quilt(freq, rows_per, depth=0.03):
-    """Puffy diamond quilting: stitch lines along both diagonals, cells swell between them."""
-    def m(i, a):
-        u = a * freq / TAU; v = i / rows_per
-        e1 = abs((u + v) - round(u + v)); e2 = abs((u - v) - round(u - v))
-        st = min(e1, e2) * 2  # 0 on a stitch, 1 mid-cell
-        return 1 - depth * 0.5 + depth * math.sqrt(st)
-    return m
-
-
-def channel_quilt(freq, depth=0.025):
-    return lambda i, a: 1 - depth * 0.5 + depth * abs(math.sin(a * freq / 2))
-
-
-def wrinkles(seed, amt=0.025, scale=5.0):
-    return lambda i, a: 1 + amt * noise.noise(V(math.cos(a) * scale, i * 0.6 + seed, math.sin(a) * scale))
-
-
-def combine(*ms):
-    return lambda i, a: math.prod(m(i, a) for m in ms)
+        tube(part, [c[k], c[(k + 1) % 4]], [(r, r)] * 2, mat, n=8, up_hint=out)
+        ellipsoid(part, c[k], (r, r, r), mat, seg=8, rings=5)
+    tube(part, [p - side * (w / 2), p + side * (w * 0.55) + out * r * 0.8], [(r * 0.7, r * 0.7)] * 2, mat, n=6, up_hint=out)
 
 
 # ------------------------------------------------------------------ joints
@@ -296,15 +337,9 @@ def finalize(part, name, parent, subdiv_len=0.045):
     if long_edges:  # give big flat panels enough vertices to carry baked shading
         bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1, use_grid_fill=True)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    # box-projected UVs (about 6 repeats per metre) so the game can lay surface textures — scratches, smudges,
-    # varying roughness — over the armour without needing hand-made unwraps
-    uvl = bm.loops.layers.uv.new('UVMap')
-    for f in bm.faces:
-        n = f.normal; ax = max(range(3), key=lambda k: abs(n[k]))
-        for lp in f.loops:
-            co = lp.vert.co
-            u, v = ((co.y, co.z), (co.x, co.z), (co.x, co.y))[ax]
-            lp[uvl].uv = (u * 6.0, v * 6.0)
+    for e in bm.edges:  # crisp plate edges, smooth everything else
+        if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(48):
+            e.smooth = False
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     for m in MAT_ORDER:
         me.materials.append(MATS[m])
@@ -331,246 +366,326 @@ for side, sx in (('L', 1), ('R', -1)):
     kn = empty('Knee' + side, hp, (0, -0.44, 0))
     legs[side] = (sx, hp, kn)
 
-# ------------------------------------------------------------------ hips: trousers seat, quilted coat skirt, belts, pouch, dagger
+# ------------------------------------------------------------------ the body's own shape (spine space), which the clothes follow
+#        y,     half width, front, back
+TORSO = [(-0.06, 0.158, 0.120, 0.112), (0.04, 0.152, 0.119, 0.110), (0.14, 0.168, 0.130, 0.117), (0.26, 0.200, 0.152, 0.136),
+         (0.36, 0.215, 0.156, 0.150), (0.44, 0.208, 0.143, 0.148), (0.50, 0.178, 0.118, 0.128), (0.55, 0.120, 0.095, 0.100), (0.58, 0.088, 0.085, 0.085)]
+
+
+def along(rows, y):
+    """Smoothly interpolated row of a (y, ...) table at height y."""
+    k = 0
+    while k < len(rows) - 2 and y > rows[k + 1][0]:
+        k += 1
+    p0, p1, p2, p3 = rows[max(0, k - 1)], rows[k], rows[k + 1], rows[min(len(rows) - 1, k + 2)]
+    t = max(0.0, min(1.0, (y - p1[0]) / (p2[0] - p1[0])))
+    return tuple(0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3)
+                 for a, b, c, d in zip(p0[1:], p1[1:], p2[1:], p3[1:]))
+
+
+def on_torso(a, y, off=0.0):
+    """Point on the torso at angle a (0 = front, +Z), and the way it faces."""
+    rx, rf, rb = along(TORSO, y)
+    x, z = section(a, rx + off, rf + off, rb + off, 2.3)
+    return V(x, y, z), V(x / (rx * rx), 0, z / ((rf if z > 0 else rb) ** 2)).normalized()
+
+
+def torso_rows(y0, y1, n, off):
+    return [(y, *(r + off for r in along(TORSO, y))) for y in (y0 + (y1 - y0) * k / (n - 1) for k in range(n))]
+
+
+# ------------------------------------------------------------------ hips: hose, faulds, mail hem, coat skirt, belts, pouch, dagger
 P = Part()
-sec = resample([(-0.15, 0.15, 0.105), (-0.07, 0.168, 0.118), (0.02, 0.172, 0.122), (0.1, 0.168, 0.12), (0.16, 0.165, 0.118)], 9)
-tube(P, [V(0, y, 0) for y, _, _ in sec], [(rx, rz) for _, rx, rz in sec], 'Cloth', n=24, tint=0.9, mod=wrinkles(3.0, 0.02))
-# the gambeson continues as a quilted coat skirt to mid-thigh, slit front and back for walking and riding
-skirt_mod = lambda i, j, u, a: (1 - 0.01 + 0.02 * abs(math.sin(j * math.pi / 2.5))) * (1 + 0.04 * u * noise.noise(V(a * 3, u * 2, 0.5)))
-for a0, a1 in ((0.1, math.pi - 0.1), (math.pi + 0.1, TAU - 0.1)):
-    curtain(P, 0.0, 0.04, -0.24, 0.168, 0.212, a0, a1, 'Cloth', rows=9, cols=40, depth=(1.0, 0.8), mod=skirt_mod, tint=0.92, thick=0.01)
-torus(P, V(0, 0.075, 0), (0.183, 0.133), 0.024, 'Leather', n_around=40, squash=1.4, tint=1.1)  # belt
-buckle(P, V(0, 0.075, 0.16), w=0.04, h=0.036)
-plate(P, V(0.03, 0.075, 0.158), V(0.4, -1, 0.1), 0.035, 0.09, 0.005, 'Leather', out=V(0, 0, 1), flare=1.0, tint=1.1)  # strap end
-# sword belt slung low across the hips, dropping toward the scabbard on the left
-sb = [V(math.sin(a) * 0.192, 0.0 - 0.045 * max(0.0, math.sin(a)) - 0.012 * math.cos(a), math.cos(a) * 0.142) for a in (TAU * k / 48 for k in range(49))]
-tube(P, sb, [(0.006, 0.02)] * len(sb), 'Leather', n=6, up_hint=V(0, 1, 0), cap=False, endcap=False, tint=0.95)
-buckle(P, sb[0] + V(0, 0, 0.008), w=0.034, h=0.03)
-for a in (0.9, 1.4):  # frog loops holding the scabbard
-    p = V(math.sin(a) * 0.194, -0.045 * math.sin(a) - 0.012 * math.cos(a) - 0.035, math.cos(a) * 0.144)
-    plate(P, p + V(0, 0.035, 0), V(0, -1, 0), 0.022, 0.06, 0.005, 'Leather', out=V(math.sin(a), 0, math.cos(a)), flare=1.0, tint=1.1)
-ellipsoid(P, V(-0.18, -0.005, 0.1), (0.045, 0.055, 0.032), 'Leather', seg=12, rings=8, tint=1.15)  # pouch
-plate(P, V(-0.18, 0.05, 0.13), V(0, -1, 0.15), 0.07, 0.05, 0.005, 'Leather', out=V(-0.3, 0, 1), flare=1.0, tint=1.25)  # pouch flap
-# rondel dagger at the small of the back
-dg = Matrix.Rotation(-0.5, 3, 'Z')
-dbase = V(-0.08, 0.06, -0.165)
-tube(P, [dbase + dg @ V(0, -0.02, 0), dbase + dg @ V(0, -0.22, 0)], [(0.017, 0.012), (0.01, 0.008)], 'Leather', n=8, up_hint=V(0, 0, 1), tip=dbase + dg @ V(0, -0.24, 0))
-tube(P, [dbase + dg @ V(0, -0.01, 0), dbase + dg @ V(0, 0.09, 0)], [(0.011, 0.011)] * 2, 'Leather', n=8, up_hint=V(0, 0, 1), tint=1.2)
-for yy in (-0.012, 0.1):
-    ellipsoid(P, dbase + dg @ V(0, yy, 0), (0.024, 0.006, 0.024), 'Iron', seg=12, rings=6, rot=dg)
+shell(P, [(0.12, 0.158, 0.118, 0.110), (0.04, 0.165, 0.122, 0.118), (-0.05, 0.168, 0.118, 0.128), (-0.12, 0.155, 0.105, 0.115), (-0.17, 0.12, 0.08, 0.09)], 'Hose', cols=28, tint=0.8, pw=2.3)
+# the gambeson goes on below the armour as a pleated, quilted skirt, slit front and back for walking and riding
+pleat = lambda i, j, u, a: 1 + 0.05 * u * math.sin(a * 11 + 0.8) + 0.05 * u * noise.noise(V(math.cos(a) * 2, u, math.sin(a) * 2))
+for a0, a1 in ((0.09, math.pi - 0.09), (math.pi + 0.09, TAU - 0.09)):
+    shell(P, [(0.02, 0.176, 0.132, 0.132), (-0.08, 0.190, 0.146, 0.150), (-0.17, 0.202, 0.160, 0.166), (-0.265, 0.216, 0.174, 0.182)], 'Cloth',
+          cols=44, a0=a0, a1=a1, mod=pleat, thick=0.012, n=9, dy=lambda u, a: 0.012 * u * math.sin(a * 3), tint=lambda i, j, u: 1.0 - 0.18 * u)
+# the hem of a mail shirt between the two, cut in shallow points
+shell(P, [(0.03, 0.182, 0.138, 0.138), (-0.05, 0.194, 0.150, 0.154), (-0.155, 0.207, 0.164, 0.170)], 'Mail', cols=72, thick=0.006, n=7, mod=lambda i, j, u, a: 1 + 0.03 * u * math.sin(a * 7),
+      dy=lambda u, a: 0.022 * u ** 3 * abs(((a * 12 / TAU) % 1.0) * 2 - 1))
+for k, y in enumerate((0.055, 0.0)):  # two faulds: the brigandine's plates carry on over the hips
+    r = 0.183 + 0.009 * k
+    shell(P, [(y, r, r * 0.765, r * 0.765), (y - 0.03, r + 0.008, r * 0.78 + 0.007, r * 0.78 + 0.007), (y - 0.062, r + 0.013, r * 0.79 + 0.011, r * 0.79 + 0.011), (y - 0.061, r + 0.002, r * 0.79, r * 0.79)], 'Brig', cols=48, tint=1.0 - 0.08 * k)
+    for j in range(16):
+        a = TAU * (j + 0.5 * k) / 16
+        x, z = section(a, r + 0.007, r * 0.78 + 0.006, r * 0.78 + 0.006, 2.0)
+        stud(P, V(x, y - 0.022, z), V(x, 0, z).normalized())
+
+
+def belt_line(rx, rz, y, drop=0.0, n=56, spread=0.0):
+    pts = [V(math.sin(a) * rx, y - drop * math.sin(a), math.cos(a) * rz) for a in (TAU * k / n for k in range(n))]
+    return pts, [V(math.sin(a) / rx, spread, math.cos(a) / rz).normalized() for a in (TAU * k / n for k in range(n))]
+
+
+pts, nrm = belt_line(0.189, 0.146, 0.078)
+ribbon(P, pts, nrm, 0.046, 0.008, 'Leather', closed=True)
+buckle(P, V(0, 0.078, 0.156), w=0.05, h=0.054, r=0.0045, mat='Brass')
+ribbon(P, [V(0.028, 0.07, 0.154), V(0.036, 0.045, 0.158), V(0.04, 0.0, 0.166), V(0.043, -0.06, 0.172), V(0.045, -0.115, 0.178)], [V(0.1, 0, 1)] * 5, 0.03, 0.005, 'Leather')  # the belt's loose end
+stud(P, V(0.045, -0.105, 0.182), V(0.1, 0, 1), r=0.008)
+# the sword belt hangs from the right hip down to the scabbard on the left
+pts, nrm = belt_line(0.207, 0.163, 0.01, drop=0.055, spread=1.0)
+ribbon(P, pts, nrm, 0.034, 0.007, 'Leather', closed=True, tint=0.85)
+buckle(P, V(-0.075, 0.032, 0.162), w=0.042, h=0.042, r=0.004, out=V(-0.35, 0, 1), mat='Brass')
+for a in (1.05, 1.5):  # frog straps holding the scabbard
+    p = V(math.sin(a) * 0.214, 0.01 - 0.055 * math.sin(a), math.cos(a) * 0.17); o = V(math.sin(a), 0, math.cos(a))
+    ribbon(P, [p + V(0, 0.02, 0), p + o * 0.008 + V(0, -0.02, 0), p + o * 0.004 + V(0, -0.07, 0)], [o] * 3, 0.024, 0.006, 'Leather', tint=1.1)
+pr = Matrix.Rotation(-0.75, 3, 'Y')  # belt pouch on the right hip, its flap closed with a toggle
+pc = V(-0.158, -0.005, 0.142)
+ellipsoid(P, pc, (0.052, 0.062, 0.03), 'Leather', seg=20, rings=12, rot=pr, tint=1.05, deform=lambda p: V(p.x * (1 + 1.6 * max(0, -p.y)), p.y, p.z))
+ribbon(P, [pc + pr @ q for q in (V(0, 0.062, -0.012), V(0, 0.06, 0.016), V(0, 0.035, 0.031), V(0, 0.0, 0.037), V(0, -0.018, 0.037))],
+       [pr @ q for q in (V(0, 1, 0.1), V(0, 1, 0.7), V(0, 0.4, 1), V(0, 0, 1), V(0, 0, 1))], 0.092, 0.005, 'Leather', tint=1.3)
+stud(P, pc + pr @ V(0, -0.01, 0.041), pr @ V(0, 0, 1), r=0.008)
+# rondel dagger across the small of the back
+dg = Matrix.Rotation(-1.05, 3, 'Z'); db = V(-0.06, 0.03, -0.18)
+D = lambda y: db + dg @ V(0, y, 0)
+tube(P, [D(-0.02), D(-0.12), D(-0.21)], [(0.018, 0.012), (0.015, 0.011), (0.01, 0.008)], 'Leather', n=12, up_hint=V(0, 0, 1), tip=D(-0.23), tint=0.8)
+tube(P, [D(-0.2), D(-0.225)], [(0.0125, 0.01), (0.009, 0.007)], 'Brass', n=12, up_hint=V(0, 0, 1), tip=D(-0.238))
+tube(P, [D(y) for y in (-0.01, 0.02, 0.05, 0.085)], [(0.0105, 0.0105), (0.013, 0.013), (0.0105, 0.0105), (0.012, 0.012)], 'Leather', n=12, up_hint=V(0, 0, 1), tint=1.3)
+for y in (-0.012, 0.092):
+    ellipsoid(P, D(y), (0.026, 0.006, 0.026), 'Iron', seg=18, rings=6, rot=dg)
 finalize(P, 'HipsMesh', hips)
 
-# ------------------------------------------------------------------ spine: quilted gambeson, brigandine, mail collar, pauldrons
+# ------------------------------------------------------------------ spine: gambeson, brigandine, red chaperon, spaulders
 P = Part()
-T = resample([(-0.04, 0.165, 0.115, 0.0), (0.08, 0.17, 0.12, 0.0), (0.2, 0.19, 0.13, 0.008), (0.32, 0.212, 0.136, 0.012),
-              (0.42, 0.215, 0.13, 0.008), (0.49, 0.185, 0.112, 0.0), (0.53, 0.11, 0.082, 0.0)], 22)
-chest = lambda i, a: (1 + 0.07 * max(0.0, math.sin(a)) ** 2 * math.exp(-((i - 13) / 5) ** 2)) * (1 - 0.05 * max(0.0, -math.sin(a)) ** 2)
-tube(P, [V(0, y, z) for y, _, _, z in T], [(rx, rz) for _, rx, rz, _ in T], 'Cloth', n=48, tip=V(0, 0.56, 0),
-     mod=combine(chest, diamond_quilt(14, 3.5, 0.035)), tint=0.95)
-# brigandine: rows of overlapping plates under leather, each row a raised ledge, riveted
-Bq = resample([(0.02, 0.182, 0.132), (0.14, 0.19, 0.138), (0.26, 0.207, 0.148), (0.36, 0.224, 0.152), (0.44, 0.217, 0.142)], 16)
-lames = lambda i, a: (1 + 0.016 * ((i % 3) / 2)) * (1 + 0.06 * max(0.0, math.sin(a)) ** 2 * math.exp(-((i - 10) / 5) ** 2))
-tube(P, [V(0, y, 0.012) for y, _, _ in Bq], [(rx, rz) for _, rx, rz in Bq], 'Leather', n=48, tip=V(0, 0.47, 0.01), mod=lames,
-     tint=lambda i, j: 1.0 + 0.08 * ((i % 3) == 2))
-for y, rx, rz in Bq[2:-1:3]:  # rivet rows along each plate ledge
-    for k in range(-5, 6):
-        a = k * 0.27
-        for front in (1, -1):
-            rivet(P, V(math.sin(a) * rx * 1.04, y, 0.012 + front * math.cos(a) * rz * 1.06), r=0.0065)
-for y in (0.16, 0.3):  # buckled straps closing the brigandine at the side
-    for sx in (-1, 1):
-        buckle(P, V(sx * 0.215, y, 0.02), out=V(sx, 0, 0.15))
-# mail collar spilling over the shoulders
-mail_tint = lambda i, j: 0.88 + 0.22 * ((i + j) % 2)
-MC = resample([(0.6, 0.082, 0.076), (0.56, 0.1, 0.09), (0.52, 0.15, 0.115), (0.48, 0.2, 0.135), (0.45, 0.218, 0.142)], 12)
-tube(P, [V(0, y, 0) for y, _, _ in MC], [(rx, rz) for _, rx, rz in MC], 'Mail', n=72, cap=False, tint=mail_tint,
-     mod=lambda i, a: 1 + 0.004 * math.cos(a * 36) * (-1) ** i, endcap=False)
-# baldric strap across the chest
-strap = [V(0.19, 0.47, 0.06), V(0.09, 0.37, 0.165), V(-0.04, 0.22, 0.17), V(-0.16, 0.06, 0.14)]
-tube(P, strap, [(0.035, 0.008)] * len(strap), 'Leather', n=8, up_hint=V(0, 0, 1), tint=1.25)
-for k in range(1, 3):
-    rivet(P, strap[k] + V(0, 0, 0.01), r=0.006)
-for sx in (-1, 1):  # spaulders: a rounded cop cupping the shoulder, two narrow lames wrapping down the outside of the arm
-    rot = Matrix.Rotation(sx * -0.5, 3, 'Z')
-    # bigger than before, with a rolled edge and three lames: the shoulder line is what reads from the camera behind
-    c = V(sx * 0.268, 0.532, -0.004)
-    cop = lambda p: V(p.x, p.y * (0.25 if p.y < 0 else 1), p.z)
-    ellipsoid(P, c, (0.104, 0.092, 0.118), 'Steel', seg=36, rings=18, deform=cop, rot=rot)
-    rim = Matrix.Rotation(sx * -0.5, 3, 'Z')
-    torus(P, c + rim @ V(0, -0.004, 0), (0.104, 0.118), 0.007, 'Steel', n_around=40, n_sides=6, tint=1.08)  # rolled edge
-    for zz in (-0.075, 0.0, 0.075):
-        rivet(P, c + rot @ V(0.0, 0.068, zz), r=0.0062)
-    for k in (1, 2, 3):
-        rk = Matrix.Rotation(sx * (-0.95 - 0.17 * k), 3, 'Z')
-        ck = V(sx * (0.312 + 0.01 * k), 0.5 - 0.042 * k, -0.004)
-        ellipsoid(P, ck, (0.092 - 0.007 * k, 0.03, 0.108 - 0.008 * k), 'Steel', seg=30, rings=10,
-                  deform=lambda p: V(p.x, p.y * (0.3 if p.y < 0 else 1), p.z), rot=rk, tint=0.97 - 0.03 * k)
-        rivet(P, ck + rk @ V(0.0, 0.024, 0.0), r=0.0055)
-# A red chaperon: a short mantle over the shoulders with a dagged (toothed) hem, the hood folded down behind the neck
-# and its long tail (a liripipe) hanging down the back. It gives the hero his own outline from behind, which is how
-# the game mostly sees him. It sits inside the shoulder pivots, under the spaulders, so the arms swing clear of it.
-def chaperon_prof(u):
-    e = math.sin(u * math.pi / 2) ** 0.8
-    return (0.612 - 0.2 * u, 0.098 + 0.145 * e, 0.096 + 0.09 * e, 0.1 + 0.082 * e)
-dag = lambda a: 0.032 * abs(((a * 14 / TAU) % 1.0) * 2 - 1) ** 1.5  # 14 rounded teeth round the hem
-folds = lambda i, j, u, a: 1 + 0.035 * u * math.sin(a * 9 + 0.6) * (0.6 + 0.4 * noise.noise(V(a * 2, u * 3, 1.7)))
-mantle(P, chaperon_prof, 'Sash', rows=14, cols=84, hem=dag, mod=folds, tint=lambda i, j, u: 0.82 + 0.2 * u, thick=0.007)
-torus(P, V(0, 0.61, 0.0), (0.1, 0.098), 0.014, 'Sash', n_around=32, n_sides=8, tint=0.8)  # rolled collar
-def hood_down(p):  # the hood lies folded on the upper back: flattened against the body, with a few soft creases
-    q = V(p.x, p.y, p.z * (0.55 if p.z > 0 else 1.0))
-    return q * (1 + 0.08 * noise.noise(V(q.x * 30, q.y * 18, q.z * 30)))
-ellipsoid(P, V(0, 0.545, -0.152), (0.118, 0.07, 0.062), 'Sash', seg=28, rings=14, deform=hood_down, tint=0.74)
-ellipsoid(P, V(0, 0.572, -0.12), (0.092, 0.038, 0.05), 'Sash', seg=24, rings=10, tint=0.62)  # the hood's opening, rolled
-lp = [V(0.0, 0.54, -0.205), V(0.008, 0.46, -0.222), V(0.018, 0.36, -0.212), V(0.026, 0.26, -0.196), V(0.032, 0.17, -0.186)]
-tube(P, lp, [(0.034, 0.02), (0.026, 0.017), (0.021, 0.014), (0.017, 0.012), (0.013, 0.01)], 'Sash', n=12,
-     up_hint=V(0, 0, 1), tip=V(0.034, 0.145, -0.184), tint=lambda i, j: 0.78 + 0.06 * math.cos(j))
+shell(P, torso_rows(-0.06, 0.58, 20, 0.0), 'Cloth', cols=48, pw=2.3)
+ellipsoid(P, V(0, 0.575, 0), (0.088, 0.02, 0.085), 'Cloth', seg=24, rings=6)
+for sx in (-1, 1):  # the padded shoulder: a ball joint the arm turns in, sloping up to the neck
+    ellipsoid(P, V(sx * 0.252, 0.488, 0), (0.083, 0.08, 0.09), 'Cloth', seg=24, rings=14, tint=0.9)
+    ellipsoid(P, V(sx * 0.15, 0.505, -0.008), (0.12, 0.052, 0.088), 'Cloth', seg=24, rings=12, rot=Matrix.Rotation(sx * -0.35, 3, 'Z'))
+# brigandine: rows of steel plates riveted inside a dark leather coat; every row laps over the one below it
+for r in range(1, 8):  # the top of the coat is under the chaperon
+    y1 = 0.465 - 0.061 * r; y0 = y1 - 0.066
+    rows = torso_rows(y1, y0, 5, 0.0)
+    rows = [(y, rx + o, rf + o, rb + o) for (y, rx, rf, rb), o in zip(rows, (0.009, 0.0135, 0.017, 0.0195, 0.0185))]
+    y, rx, rf, rb = rows[-1]; rows.append((y + 0.002, rx - 0.013, rf - 0.013, rb - 0.013))  # the edge turns under
+    shell(P, rows, 'Brig', cols=56, pw=2.3, tint=1.0 + 0.07 * (r % 2), mod=lambda i, j, u, a, r=r: 1 + 0.006 * noise.noise(V(math.cos(a) * 4, r * 3.1, math.sin(a) * 4)))
+    for j in range(15):  # rivets in threes, as on the Italian coats
+        a = TAU * (j + 0.5 * (r % 2)) / 15
+        if y1 > (0.36 if math.cos(a) > 0 else 0.30):
+            continue  # hidden under the chaperon
+        for da, dy in ((-0.045, 0.0), (0.045, 0.0), (0.0, -0.011)):
+            p, o = on_torso(a + da, y1 - 0.024 + dy, 0.0165)
+            stud(P, p, o)
+# it closes down the front under a strip of leather and three buckled straps
+fr = [on_torso(0.0, 0.0 + 0.05 * k, 0.021) for k in range(8)]
+ribbon(P, [p for p, _ in fr], [o for _, o in fr], 0.05, 0.005, 'Brig', tint=1.25)
+for y in (0.05, 0.15, 0.25):
+    st = [on_torso(a, y, 0.027) for a in (-0.42, -0.21, 0.0, 0.21, 0.42)]
+    ribbon(P, [p for p, _ in st], [o for _, o in st], 0.024, 0.005, 'Leather', tint=1.2)
+    p, o = on_torso(0.2, y, 0.033); buckle(P, p, w=0.03, h=0.032, out=o, mat='Brass')
+    p, o = on_torso(-0.36, y, 0.032); stud(P, p, o, r=0.006)
+# a baldric from the right shoulder to the left hip, front and back
+for a0, a1 in ((-0.8, 0.95), (math.pi + 0.7, math.pi - 0.95)):
+    bl = [on_torso(a0 + (a1 - a0) * t, 0.385 - 0.385 * t, 0.012 + 0.017 * min(1.0, t * (4 if abs(a0) < 1 else 2))) for t in (k / 14 for k in range(15))]
+    ribbon(P, [p for p, _ in bl], [o for _, o in bl], 0.044, 0.007, 'Leather', tint=1.05)
+# The red chaperon, his outline from behind, which is how the game mostly sees him: a wool mantle lying over the
+# shoulders in soft folds, its hem cut into leaf-shaped dags and hanging to a point down the back; the hood is thrown back
+# into a deep roll round the neck. The spaulders sit on top of it.
+back = lambda a: max(0.0, -math.cos(a))
+side = lambda a: abs(math.sin(a))
+DAGS = 18
+
+
+def hem(u, a):
+    t = ((a * DAGS / TAU) % 1.0) * 2 - 1
+    drop = 0.02 + 0.045 * max(0.0, math.cos(a)) + 0.17 * back(a) ** 1.5 - 0.02 * side(a) ** 4
+    return -drop * u ** 1.6 + 0.04 * abs(t) ** 1.7 * u ** 6
+
+
+def fold(u, a):
+    """The wool falls from the neck in uneven pleats, deepening toward the hem: +1 on a crest .. -1 in a valley."""
+    w = a + 0.28 * math.sin(a * 2 + 0.7) + 0.16 * math.sin(a * 3 + 2.0) + 0.12 * math.sin(u * 3.0 + a)
+    return (1 - 2 * abs(math.sin(w * 5.5)) ** 0.8) * (0.65 + 0.35 * math.sin(a * 2 + 1.1))
+
+
+def folds(i, j, u, a):
+    f = fold(u, a)
+    return 1 + (0.115 if f > 0 else 0.115 - 0.075 * back(a) ** 0.5) * u ** 1.3 * f + 0.05 * u * noise.noise(V(math.sin(a) * 2.2, u * 2.5, math.cos(a) * 2.2 + 4))
+
+
+shell(P, [(0.625, 0.088, 0.088, 0.090), (0.592, 0.120, 0.102, 0.112), (0.565, 0.168, 0.120, 0.135), (0.530, 0.214, 0.141, 0.160),
+          (0.480, 0.243, 0.165, 0.190), (0.430, 0.252, 0.182, 0.207), (0.395, 0.255, 0.189, 0.212)], 'Sash',
+      cols=DAGS * 9, n=16, mod=folds, dy=hem, pw=2.15,
+      tint=lambda i, j, u: (0.95 + 0.30 * u * fold(u, TAU * j / (DAGS * 9))) * (1.0 - 0.32 * max(0.0, u - 0.75) / 0.25))
+
+
+def cowl(a):  # (outward, height, thickness, tallness) of the thrown-back hood round the neck
+    b = back(a) ** 0.8
+    return 0.103 + 0.034 * b, 0.607 + 0.004 * side(a) - 0.022 * b, 0.021 + 0.034 * b, 0.026 + 0.034 * b
+
+
+rows_, cols_ = 14, 64
+vs, fs, ts, uvs = [], [], [], []
+for j in range(cols_):
+    a = TAU * j / cols_; R, y, w, h = cowl(a)
+    for i in range(rows_):
+        b = TAU * i / rows_
+        crease = 1 + 0.10 * math.sin(b * 3 + a * 2.0 + 1.5 * math.sin(a * 3)) + 0.10 * noise.noise(V(math.sin(a) * 4, b, math.cos(a) * 4))
+        rr = R + math.cos(b) * w * crease
+        vs.append(V(math.sin(a) * rr, y + math.sin(b) * h * crease, math.cos(a) * rr)); ts.append(0.78 + 0.18 * max(0, math.sin(b)))
+for j in range(cols_):
+    for i in range(rows_):
+        jn, i2 = (j + 1) % cols_, (i + 1) % rows_
+        fs.append((j * rows_ + i, j * rows_ + i2, jn * rows_ + i2, jn * rows_ + i))
+        U = lambda jj, ii: (jj / cols_ * 5, ii / rows_ * 1)
+        uvs.append((U(j, i), U(j, i + 1), U(j + 1, i + 1), U(j + 1, i)))
+P.add(vs, fs, 'Sash', ts, uvs)
+lp = [V(0.0, 0.565, -0.185), V(0.012, 0.50, -0.212), V(0.02, 0.42, -0.226), V(0.026, 0.33, -0.226), V(0.022, 0.24, -0.215)]
+lp = resample([tuple(q) for q in lp], 14); lp = [V(*q) for q in lp]  # the hood's tail (liripipe)
+tube(P, lp, [(0.03 - 0.0013 * k, 0.015 - 0.0005 * k) for k in range(14)], 'Sash', n=14, up_hint=V(0, 0, 1), tip=lp[-1] + V(0, -0.025, 0.002), mod=lambda i, a: 1 + 0.09 * math.sin(a * 3 + i * 0.5), tint=0.84)
+brooch = V(0.0, 0.575, 0.142)
+ellipsoid(P, brooch, (0.02, 0.02, 0.007), 'Brass', seg=20, rings=8, rot=Matrix.Rotation(-0.5, 3, 'X'))
+ellipsoid(P, brooch + V(0, 0.003, 0.006), (0.009, 0.009, 0.006), 'Iron', seg=12, rings=6)
+for sx in (-1, 1):  # spaulders: a ridged cop over each shoulder joint; the lames below it move with the arm
+    rot = Matrix.Rotation(sx * -0.6, 3, 'Z'); c = V(sx * 0.266, 0.507, 0)
+    ridge = lambda th, ph: 1 + 0.05 * math.exp(-(math.cos(ph) / 0.13) ** 2) * math.sin(th)
+    dome(P, c, (0.100, 0.080, 0.112), 'Steel', rot, th_max=1.7, seg=44, rings=11, mod=ridge)
+    for ph in (0.0, math.pi / 2, math.pi, -math.pi / 2):
+        d = V(math.sin(1.4) * math.sin(ph) * 0.100, math.cos(1.4) * 0.080, math.sin(1.4) * math.cos(ph) * 0.112)
+        stud(P, c + rot @ d * 1.03, rot @ d.normalized(), r=0.0065)
 finalize(P, 'SpineMesh', spine)
 
-# ------------------------------------------------------------------ neck & head: bare-headed — face, shaggy hair, beard, a scar
-P = Part()
-tube(P, [V(0, -0.03, 0.0), V(0, 0.04, 0.004), V(0, 0.11, 0.008)], [(0.078, 0.08), (0.07, 0.073), (0.067, 0.07)], 'Skin', n=20)
-ellipsoid(P, V(0, 0.035, 0.062), (0.016, 0.02, 0.014), 'Skin', seg=10, rings=8, tint=0.97)  # larynx
-for sx in (-1, 1):  # the cords of the neck running up behind the ears
-    tube(P, [V(sx * 0.05, -0.03, 0.035), V(sx * 0.062, 0.04, 0.0), V(sx * 0.066, 0.1, -0.03)], [(0.016, 0.02), (0.015, 0.018), (0.012, 0.014)], 'Skin', n=8, up_hint=V(0, 0, 1))
-finalize(P, 'NeckMesh', neck)
-
-P = Part()
-
-
-def skull(p):  # one continuous head: broad cranium, flatter temples, a jaw that narrows and juts toward the chin
-    t = max(0.0, -p.y / 0.135)
-    x = p.x * (1 - 0.3 * t ** 1.4) * (0.96 if abs(p.y) < 0.04 else 1.0)
-    z = p.z * (1 - 0.12 * t) + 0.03 * t * (1 if p.z > 0 else 0.2) + (0.012 if p.z < 0 and p.y > 0 else 0.0)
-    return V(x, p.y, z)
-
-
-ellipsoid(P, V(0, 0.088, 0.0), (0.1, 0.135, 0.112), 'Skin', seg=40, rings=28, deform=skull)
-ellipsoid(P, V(0, 0.03, 0.04), (0.074, 0.06, 0.082), 'Skin', seg=24, rings=14)  # the mass of the jaw and cheeks
-ellipsoid(P, V(0, 0.128, 0.083), (0.086, 0.019, 0.034), 'Skin', seg=20, rings=8, tint=0.93)  # brow ridge
-for sx in (-1, 1):
-    ellipsoid(P, V(sx * 0.054, 0.084, 0.07), (0.024, 0.014, 0.02), 'Skin', seg=12, rings=8, tint=1.02)  # cheekbones
-    ellipsoid(P, V(sx * 0.038, 0.106, 0.092), (0.016, 0.011, 0.01), 'Eye', seg=14, rings=10)  # eyeballs, set back in their sockets
-    ellipsoid(P, V(sx * 0.036, 0.106, 0.1015), (0.0062, 0.0062, 0.002), 'Hair', seg=10, rings=6)  # iris and pupil
-    ellipsoid(P, V(sx * 0.038, 0.1155, 0.0955), (0.0195, 0.006, 0.0105), 'Skin', seg=12, rings=6, tint=0.88)  # upper lids, a little hooded
-    ellipsoid(P, V(sx * 0.038, 0.0955, 0.094), (0.017, 0.003, 0.009), 'Skin', seg=10, rings=6, tint=0.85)  # lower lids / bags
-    ellipsoid(P, V(sx * 0.042, 0.1255, 0.1), (0.028, 0.0075, 0.012), 'Hair', seg=12, rings=6, rot=Matrix.Rotation(sx * -0.14, 3, 'Z'))  # heavy brows
-    ellipsoid(P, V(sx * 0.103, 0.09, -0.005), (0.015, 0.036, 0.026), 'Skin', seg=12, rings=8, tint=0.95)  # ears
-    ellipsoid(P, V(sx * 0.108, 0.09, -0.002), (0.006, 0.022, 0.014), 'Skin', seg=8, rings=6, tint=0.8)  # ear folds
-    ellipsoid(P, V(sx * 0.013, 0.061, 0.124), (0.01, 0.008, 0.008), 'Skin', seg=8, rings=6, tint=0.92)  # nostril wings
-    ellipsoid(P, V(sx * 0.03, 0.05, 0.116), (0.034, 0.011, 0.013), 'Hair', seg=12, rings=6, rot=Matrix.Rotation(sx * 0.4, 3, 'Z'))  # moustache
-tube(P, [V(0, 0.122, 0.104), V(0, 0.095, 0.121), V(0, 0.068, 0.132)], [(0.012, 0.011), (0.016, 0.015), (0.02, 0.016)], 'Skin', n=12, up_hint=V(0, 0, 1), tip=V(0, 0.058, 0.128))  # nose
-ellipsoid(P, V(0.004, 0.098, 0.123), (0.008, 0.007, 0.006), 'Skin', seg=8, rings=6, tint=0.95)  # the bump of an old break
-ellipsoid(P, V(0, 0.034, 0.108), (0.022, 0.007, 0.01), 'Skin', seg=12, rings=6, tint=0.72)  # lower lip
-# an old scar: down through the left brow and across the cheekbone
-scar = [V(0.058, 0.15, 0.093), V(0.054, 0.128, 0.104), V(0.058, 0.1, 0.099), V(0.066, 0.078, 0.088)]
-tube(P, scar, [(0.0028, 0.002), (0.0034, 0.0026), (0.0034, 0.0026), (0.0026, 0.002)], 'Skin', n=6, up_hint=V(0, 0, 1), tint=0.62)
-
-
-def shaggy(p, amt=0.22, sc=60.0):  # coarse hair: the surface frays in fine, downward-combed clumps
-    n = noise.noise(V(p.x * sc, p.y * sc * 0.35, p.z * sc))
-    return p * (1 + amt * n)
-
-
-ellipsoid(P, V(0, 0.012, 0.062), (0.084, 0.062, 0.072), 'Hair', seg=40, rings=22,
-          deform=lambda p: shaggy(V(p.x, p.y * (1.3 if p.y < 0 else 0.55), p.z), 0.12))  # beard
-
-
-def hair_cap(p):  # hangs to the ears at the sides and back; in front it stops at the hairline, which dips to the temples
-    y = p.y * (0.8 if p.y < 0 else 1.0)
-    if p.z > 0:
-        y = max(y, -0.07 + p.z * 0.9)
-    q = V(p.x, y, p.z)
-    locks = noise.noise(V(q.x * 22.0, q.y * 7.0, q.z * 22.0))  # broad, downward-combed locks
-    return shaggy(q * (1 + 0.07 * locks), 0.06, 55.0)
-
-
-ellipsoid(P, V(0, 0.118, -0.012), (0.109, 0.116, 0.123), 'Hair', seg=48, rings=30, deform=hair_cap)
-ellipsoid(P, V(0, 0.062, -0.066), (0.094, 0.085, 0.058), 'Hair', seg=28, rings=16, deform=lambda p: shaggy(p, 0.11, 50.0))  # thick at the nape
-for sx in (-1, 1):
-    ellipsoid(P, V(sx * 0.089, 0.06, 0.034), (0.009, 0.04, 0.022), 'Hair', seg=10, rings=8, deform=lambda p: shaggy(p, 0.12, 70.0))  # sideburns into the beard
-finalize(P, 'HeadMesh', head)
-
-# ------------------------------------------------------------------ arms: quilted sleeves, couters, vambraces, gauntlets
-for side, (sx, sh, el, ha) in arms.items():
+# ------------------------------------------------------------------ arms: quilted sleeves, lames, couters, vambraces, gauntlets
+for side_, (sx, sh, el, ha) in arms.items():
+    out = sx * math.pi / 2  # the angle that faces away from the body
     P = Part()
-    U = resample([(0.03, 0.078, 0.076), (-0.05, 0.077, 0.073), (-0.13, 0.072, 0.068), (-0.21, 0.064, 0.062), (-0.3, 0.056, 0.054)], 14)  # quilted: fuller than an arm
-    delt = lambda i, a, sx=sx: 1 + 0.12 * max(0.0, math.cos(a)) ** 2 * math.exp(-(i / 4) ** 2)  # deltoid swells at the top of the arm
-    tube(P, [V(0, y, 0) for y, _, _ in U], [(rx, rz) for _, rx, rz in U], 'Cloth', n=24, mod=combine(delt if sx > 0 else (lambda i, a: delt(i, a + math.pi)), channel_quilt(10)), tint=0.95)
-    finalize(P, 'UpperArm' + side, sh)
+    shell(P, [(0.055, 0.045, 0.045, 0.045), (0.03, 0.069, 0.066, 0.066), (-0.02, 0.078, 0.075, 0.076), (-0.08, 0.077, 0.077, 0.074), (-0.15, 0.071, 0.074, 0.070),
+              (-0.22, 0.063, 0.064, 0.064), (-0.29, 0.056, 0.056, 0.058), (-0.32, 0.050, 0.050, 0.052)], 'Cloth', cols=32, n=18,
+          mod=lambda i, j, u, a: 1 + 0.10 * max(0.0, math.cos(a - out)) ** 2 * math.exp(-((u - 0.28) / 0.16) ** 2) + 0.035 * noise.noise(V(math.cos(a) * 1.5, u * 9 + sx, math.sin(a) * 1.5)))
+    for k in range(4):  # lames down the outside of the arm, each tucked under the one above
+        y = 0.004 - 0.034 * k; r = 0.097 - 0.0035 * k
+        shell(P, [(y, r - 0.004, r - 0.002, r - 0.002), (y - 0.022, r, r + 0.002, r + 0.002), (y - 0.043, r + 0.0015, r + 0.0035, r + 0.0035), (y - 0.047, r + 0.0045, r + 0.0065, r + 0.0065)], 'Steel',
+              cols=26, a0=out - 1.5 + 0.1 * k, a1=out + 1.5 - 0.1 * k, thick=0.004, dy=lambda u, a: 0.036 * (abs(a - out) / 1.5) ** 5 * u, tint=1.0 - 0.03 * k)
+        for s2 in (-1, 1):
+            a = out + s2 * (1.22 - 0.1 * k); stud(P, V(math.sin(a) * (r + 0.004), y - 0.006, math.cos(a) * (r + 0.006)), V(math.sin(a), 0, math.cos(a)))
+    pts, nrm = [], []
+    for k in range(32):
+        a = TAU * k / 32; pts.append(V(math.sin(a) * 0.077, -0.155, math.cos(a) * 0.079)); nrm.append(V(math.sin(a), 0, math.cos(a)))
+    ribbon(P, pts, nrm, 0.02, 0.005, 'Leather', closed=True)  # the strap that holds them to the arm
+    finalize(P, 'UpperArm' + side_, sh)
 
     P = Part()
-    F = resample([(0.02, 0.055, 0.055), (-0.08, 0.054, 0.051), (-0.18, 0.047, 0.043), (-0.26, 0.04, 0.036)], 8)
-    tube(P, [V(0, y, 0) for y, _, _ in F], [(rx, rz) for _, rx, rz in F], 'Cloth', n=18, tint=0.95, mod=wrinkles(7 + sx, 0.04))
-    vb = resample([(-0.06, 0.064, 0.061), (-0.14, 0.061, 0.056), (-0.235, 0.052, 0.048)], 8)
-    tube(P, [V(0, y, 0) for y, _, _ in vb], [(rx, rz) for _, rx, rz in vb], 'Steel', n=28, tint=1.0,
-         mod=lambda i, a: 1 + 0.03 * max(0.0, math.sin(a)) ** 8)  # a raised ridge down the back of the vambrace
-    for y in (-0.08, -0.215):
-        torus(P, V(0, y, 0), (0.065 if y > -0.1 else 0.055, 0.062 if y > -0.1 else 0.051), 0.007, 'Leather', n_around=24, n_sides=6, tint=1.2)
-        buckle(P, V(sx * 0.062, y, 0.0), w=0.018, h=0.016, out=V(sx, 0, 0))
-    ellipsoid(P, V(0, 0.0, -0.035), (0.056, 0.056, 0.032), 'Steel', seg=20, rings=12)  # couter
-    torus(P, V(0, 0.0, -0.035), (0.05, 0.05), 0.004, 'Steel', n_around=20, n_sides=5)
-    ellipsoid(P, V(sx * 0.047, 0.0, -0.035), (0.012, 0.038, 0.032), 'Steel', seg=12, rings=8)  # side wing
-    rivet(P, V(sx * 0.06, 0.0, -0.035))
-    finalize(P, 'Forearm' + side, el)
+    ellipsoid(P, V(0, 0, 0), (0.0565, 0.06, 0.0575), 'Cloth', seg=22, rings=14)
+    shell(P, [(0.02, 0.056, 0.056, 0.056), (-0.06, 0.056, 0.056, 0.055), (-0.18, 0.047, 0.045, 0.046), (-0.27, 0.037, 0.037, 0.037)], 'Cloth', cols=22, n=8, tint=0.9)
+    # vambrace: a fluted steel gutter, flared at both ends, closed by two straps on the inside
+    vb = [(-0.046, 0.071, 0.070, 0.069), (-0.054, 0.066, 0.065, 0.064), (-0.10, 0.0655, 0.0645, 0.0635), (-0.17, 0.0585, 0.0565, 0.057), (-0.222, 0.052, 0.050, 0.051), (-0.232, 0.055, 0.053, 0.054)]
+    shell(P, vb, 'Steel', cols=36, n=10, thick=0.004, a0=out - 2.75, a1=out + 2.75,
+          mod=lambda i, j, u, a: 1 + 0.05 * math.exp(-((a - out) / 0.10) ** 2) + 0.022 * (math.exp(-((a - out - 0.55) / 0.09) ** 2) + math.exp(-((a - out + 0.55) / 0.09) ** 2)))
+    for y, r in ((-0.095, 0.0675), (-0.195, 0.0565)):
+        pts, nrm = [], []
+        for k in range(32):
+            a = TAU * k / 32; pts.append(V(math.sin(a) * r, y, math.cos(a) * r)); nrm.append(V(math.sin(a), 0, math.cos(a)))
+        ribbon(P, pts, nrm, 0.019, 0.005, 'Leather', closed=True)
+        a = out + 0.95 * -sx; buckle(P, V(math.sin(a) * (r + 0.005), y, math.cos(a) * (r + 0.005)), w=0.022, h=0.026, r=0.0028, out=V(math.sin(a), 0, math.cos(a)), mat='Brass')
+    # couter: a cup over the point of the elbow with a shell-shaped wing on the outside
+    dome(P, V(0, 0, -0.012), (0.064, 0.056, 0.066), 'Steel', Matrix.Rotation(-math.pi / 2, 3, 'X'), th_max=1.35, seg=36, rings=10, mod=lambda th, ph: 1 + 0.05 * math.exp(-(math.sin(ph) / 0.14) ** 2) * math.sin(th))
+    dome(P, V(sx * 0.052, 0, -0.012), (0.05, 0.016, 0.046), 'Steel', Matrix.Rotation(sx * -math.pi / 2, 3, 'Z'), th_max=1.5, seg=32, rings=7, mod=lambda th, ph: 1 + 0.06 * math.cos(ph * 8) * math.sin(th) ** 3)
+    stud(P, V(sx * 0.069, 0, -0.012), V(sx, 0, 0), r=0.008)
+    finalize(P, 'Forearm' + side_, el)
 
     P = Part()
-    tube(P, [V(0, 0.09, 0), V(0, 0.05, 0), V(0, 0.02, 0)], [(0.058, 0.055), (0.05, 0.047), (0.045, 0.043)], 'Leather', n=16, tint=1.1, cap=False, endcap=False)  # flared gauntlet cuff
-    torus(P, V(0, 0.088, 0), (0.058, 0.055), 0.004, 'Leather', n_around=18, n_sides=5, tint=1.3)  # stitched hem
-    ellipsoid(P, V(0, -0.005, 0.0), (0.04, 0.05, 0.054), 'Leather', seg=18, rings=12)  # palm and back of hand
-    gc = V(0, -0.012, 0)  # the grip runs along Z through here; fingers wrap round it from the knuckles to the palm
-    for k, z in enumerate((-0.033, -0.011, 0.011, 0.033)):
-        R = 0.034 - abs(z) * 0.08
-        pts = [gc + V(sx * dx * R, dy * R, z) for dx, dy in ((-0.72, -0.55), (-0.45, -0.95), (0.15, -1.05), (0.7, -0.7), (0.9, -0.15))]
-        tube(P, pts, [(0.0115, 0.0105), (0.011, 0.0105), (0.0105, 0.01), (0.01, 0.0095), (0.009, 0.0085)], 'Leather', n=10, up_hint=V(0, 0, 1), tint=1.05)
-        for q in (1, 3):  # knuckle creases
-            ellipsoid(P, pts[q], (0.0118, 0.0118, 0.0112), 'Leather', seg=8, rings=6, tint=1.12)
-    ellipsoid(P, V(sx * 0.03, -0.006, 0.046), (0.016, 0.032, 0.016), 'Leather', seg=10, rings=8, rot=Matrix.Rotation(sx * 0.45, 3, 'Z'), tint=1.1)  # thumb
-    for k in range(3):  # small steel plates over the back of the hand
-        ellipsoid(P, V(-sx * 0.035, 0.03 - k * 0.022, 0.0), (0.012, 0.012, 0.045), 'Steel', seg=10, rings=6)
-    finalize(P, 'Hand' + side + 'Mesh', ha)
+    # gauntlet: a flared steel cuff over the wrist, a plate on the back of the hand, lames along the fingers, leather inside
+    shell(P, [(0.088, 0.071, 0.069, 0.069), (0.08, 0.067, 0.065, 0.065), (0.045, 0.055, 0.055, 0.055), (0.015, 0.0465, 0.050, 0.050), (0.004, 0.0475, 0.052, 0.052)], 'Steel', cols=36, n=9, thick=0.004,
+          mod=lambda i, j, u, a: 1 + 0.045 * math.exp(-((a - out + (TAU if a - out > math.pi else 0)) / 0.11) ** 2) if abs(a - out) < 1 else 1.0, a0=out - math.pi, a1=out + math.pi)
+    for k in range(6):
+        a = TAU * k / 6 + out; stud(P, V(math.sin(a) * 0.0645, 0.071, math.cos(a) * 0.0625), V(math.sin(a), 0.3, math.cos(a)).normalized())
+    ellipsoid(P, V(0, -0.002, 0.0), (0.034, 0.05, 0.051), 'Leather', seg=20, rings=14, tint=0.95)  # palm
+    dome(P, V(sx * 0.008, -0.004, 0), (0.05, 0.033, 0.054), 'Steel', Matrix.Rotation(sx * -math.pi / 2, 3, 'Z'), th_max=1.25, seg=28, rings=7)  # back of the hand
+    gc = V(0, -0.012, 0)  # the grip runs along Z through here; the fingers wrap round it from the knuckles to the palm
+    for k, z in enumerate((-0.034, -0.0115, 0.0115, 0.034)):
+        R = 0.036 - abs(z) * 0.09
+        arc = [gc + V(sx * math.cos(t) * R * 0.98, math.sin(t) * R * 1.12 - 0.004, z) for t in (-0.35 - 2.55 * q / 9 for q in range(10))]
+        joint = lambda i, a: 1 + 0.10 * (i in (3, 6))
+        tube(P, arc, [(0.0125 - 0.00028 * i, 0.0118 - 0.00028 * i) for i in range(10)], 'Leather', n=12, up_hint=V(0, 0, 1), mod=joint, tint=1.0 + 0.04 * (k % 2))
+        for q in range(3):  # finger plates
+            t = -0.32 - 0.42 * q; d = V(sx * math.cos(t), math.sin(t) * 1.1, 0).normalized()
+            p = gc + V(sx * math.cos(t) * R * 0.98, math.sin(t) * R * 1.12 - 0.004, z) + d * 0.0045
+            M = Matrix((V(-d.y, d.x, 0), d, V(0, 0, 1))).transposed()
+            dome(P, p, (0.0095, 0.0105, 0.0118), 'Steel', M, th_max=1.4, seg=12, rings=4, thick=0)
+    th = [V(-sx * 0.004, 0.02, 0.04), V(-sx * 0.012, 0.004, 0.058), V(-sx * 0.022, -0.016, 0.058), V(-sx * 0.03, -0.036, 0.046), V(-sx * 0.03, -0.05, 0.03)]
+    tube(P, th, [(0.0175, 0.017), (0.0165, 0.016), (0.0145, 0.014), (0.013, 0.0125), (0.011, 0.0105)], 'Leather', n=14, up_hint=V(1, 0, 0), tip=V(-sx * 0.028, -0.057, 0.022), tint=1.05)  # thumb
+    finalize(P, 'Hand' + side_ + 'Mesh', ha)
 
-# ------------------------------------------------------------------ legs: trousers, knee cops, strapped boots
-for side, (sx, hp, kn) in legs.items():
+# ------------------------------------------------------------------ legs: wool hose, poleyns, greaves, tall boots
+for side_, (sx, hp, kn) in legs.items():
     P = Part()
-    TH = resample([(0.04, 0.097, 0.1), (-0.06, 0.096, 0.097), (-0.2, 0.085, 0.087), (-0.33, 0.071, 0.073), (-0.45, 0.06, 0.062)], 14)
-    tube(P, [V(0, y, 0) for y, _, _ in TH], [(rx, rz) for _, rx, rz in TH], 'Cloth', n=24, tint=0.85, mod=wrinkles(11 + sx * 3, 0.035, 3.0))
-    finalize(P, 'Thigh' + side, hp)
+    shell(P, [(0.06, 0.080, 0.080, 0.088), (0.0, 0.100, 0.100, 0.112), (-0.10, 0.098, 0.104, 0.104), (-0.20, 0.088, 0.098, 0.092), (-0.31, 0.073, 0.082, 0.077), (-0.40, 0.061, 0.066, 0.065), (-0.46, 0.054, 0.056, 0.058)], 'Hose',
+          cols=32, n=20, tint=0.95, mod=lambda i, j, u, a: 1 + 0.05 * noise.noise(V(math.cos(a) * 1.4 + sx * 3, u * 7, math.sin(a) * 1.4)))
+    finalize(P, 'Thigh' + side_, hp)
 
     P = Part()
-    tube(P, [V(0, 0.04, 0), V(0, -0.04, 0)], [(0.06, 0.062), (0.058, 0.06)], 'Cloth', n=20, tint=0.8, mod=wrinkles(20 + sx, 0.06, 4.0))  # trouser at the knee
-    ellipsoid(P, V(0, 0.0, 0.05), (0.05, 0.06, 0.03), 'Steel', seg=20, rings=12)  # poleyn
-    ellipsoid(P, V(sx * 0.045, 0.0, 0.03), (0.012, 0.04, 0.03), 'Steel', seg=10, rings=6)
-    torus(P, V(0, 0.0, 0.0), (0.066, 0.066), 0.006, 'Leather', n_around=22, n_sides=5, tint=1.2)
-    BO = resample([(-0.05, 0.072, 0.074), (-0.075, 0.064, 0.066), (-0.18, 0.062, 0.068), (-0.3, 0.054, 0.058), (-0.39, 0.05, 0.053)], 12)
-    tube(P, [V(0, y, 0) for y, _, _ in BO], [(rx, rz) for _, rx, rz in BO], 'Boot', n=20, mod=wrinkles(30 + sx, 0.03, 2.5))
-    torus(P, V(0, -0.05, 0), (0.072, 0.074), 0.012, 'Boot', n_around=26, squash=2.6, tint=1.25)  # turned-down cuff
-    for y in (-0.22, -0.33):  # buckled straps round the ankle
-        torus(P, V(0, y, 0), (0.063 if y > -0.25 else 0.057, 0.069 if y > -0.25 else 0.061), 0.007, 'Leather', n_around=24, n_sides=6, tint=1.3)
-        buckle(P, V(sx * 0.064, y, 0.01), w=0.017, h=0.016, out=V(sx, 0, 0.2))
-    FT = [V(0, -0.405, -0.078), V(0, -0.41, -0.01), V(0, -0.418, 0.08), V(0, -0.424, 0.15)]
-    tube(P, FT, [(0.047, 0.043), (0.05, 0.039), (0.051, 0.031), (0.041, 0.025)], 'Boot', n=18, up_hint=V(0, 1, 0), tip=V(0, -0.426, 0.182))
-    tube(P, [V(0, -0.442, -0.085), V(0, -0.443, 0.175)], [(0.052, 0.008), (0.046, 0.008)], 'Leather', n=12, up_hint=V(0, 1, 0), tint=0.6)  # sole
-    tube(P, [V(0, -0.44, -0.085), V(0, -0.44, -0.03)], [(0.045, 0.014), (0.045, 0.014)], 'Leather', n=10, up_hint=V(0, 1, 0), tint=0.55)  # heel
-    finalize(P, 'Shin' + side, kn)
+    ellipsoid(P, V(0, 0, 0), (0.056, 0.062, 0.059), 'Hose', seg=22, rings=14, tint=0.8)
+    # boots: a soft tall shaft shaped by the calf, folded over below the knee, creased at the ankle
+    slouch = lambda i, j, u, a: 1 + 0.05 * math.sin(u * 46 + 1.4 * math.sin(a + sx)) * math.exp(-((u - 0.86) / 0.13) ** 2) + 0.03 * noise.noise(V(math.cos(a) * 2, u * 8 + sx, math.sin(a) * 2))
+    shell(P, [(0.0, 0.055, 0.056, 0.058), (-0.05, 0.060, 0.059, 0.066), (-0.12, 0.066, 0.060, 0.080), (-0.18, 0.064, 0.057, 0.079), (-0.25, 0.056, 0.053, 0.066), (-0.32, 0.048, 0.050, 0.053), (-0.37, 0.047, 0.055, 0.051), (-0.41, 0.049, 0.062, 0.060), (-0.44, 0.050, 0.06, 0.063)], 'Boot',
+          cols=28, n=24, mod=slouch)
+    shell(P, [(-0.035, 0.066, 0.064, 0.070), (-0.045, 0.073, 0.070, 0.080), (-0.075, 0.077, 0.073, 0.088), (-0.106, 0.079, 0.074, 0.093), (-0.108, 0.070, 0.066, 0.084)], 'Boot', cols=32, tint=1.25,
+          mod=lambda i, j, u, a: 1 + 0.04 * u * math.sin(a * 5 + sx) + 0.03 * noise.noise(V(math.cos(a) * 3, u, math.sin(a) * 3)), dy=lambda u, a: 0.012 * u * math.sin(a * 2 + 1))
+    # greave: a shin plate with a keel, over the boot
+    shell(P, [(-0.085, 0.083, 0.083, 0.083), (-0.10, 0.080, 0.079, 0.079), (-0.18, 0.074, 0.070, 0.070), (-0.27, 0.063, 0.061, 0.061), (-0.335, 0.056, 0.059, 0.059), (-0.352, 0.059, 0.064, 0.064)], 'Steel', cols=28, n=10, a0=-1.35, a1=1.35, thick=0.004,
+          mod=lambda i, j, u, a: 1 + 0.07 * math.exp(-(a / 0.13) ** 2), dy=lambda u, a: 0.014 * a * a * (u - 0.5))
+    for y, rx, rf, rb in ((-0.135, 0.0785, 0.076, 0.087), (-0.29, 0.0625, 0.0625, 0.0635)):
+        pts, nrm = [], []
+        for k in range(36):
+            a = TAU * k / 36; x, z = section(a, rx, rf, rb, 2.0); pts.append(V(x, y, z)); nrm.append(V(x, 0, z).normalized())
+        ribbon(P, pts, nrm, 0.019, 0.005, 'Leather', closed=True)
+        a = sx * 1.25; x, z = section(a, rx + 0.005, rf + 0.005, rb + 0.005, 2.0); buckle(P, V(x, y, z), w=0.022, h=0.026, r=0.0028, out=V(x, 0, z).normalized(), mat='Brass')
+    # poleyn: a cup over the kneecap, a lame above and below, a wing on the outside
+    front = Matrix.Rotation(math.pi / 2, 3, 'X')
+    for yy, k in ((0.042, 0.93), (-0.042, 0.93)):
+        shell(P, [(yy + 0.024, 0.066 * k, 0.07 * k, 0.07), (yy, 0.070 * k, 0.077 * k, 0.07), (yy - 0.024, 0.067 * k, 0.071 * k, 0.07)], 'Steel', cols=24, a0=-1.25, a1=1.25, thick=0.003, tint=0.95)
+    dome(P, V(0, 0.002, 0.012), (0.064, 0.066, 0.056), 'Steel', front, th_max=1.35, seg=36, rings=10, mod=lambda th, ph: 1 + 0.06 * math.exp(-(math.sin(ph) / 0.14) ** 2) * math.sin(th))
+    dome(P, V(sx * 0.057, 0.002, 0.012), (0.046, 0.014, 0.042), 'Steel', Matrix.Rotation(sx * -math.pi / 2, 3, 'Z'), th_max=1.5, seg=32, rings=7, mod=lambda th, ph: 1 + 0.06 * math.cos(ph * 8) * math.sin(th) ** 3)
+    stud(P, V(sx * 0.072, 0.002, 0.012), V(sx, 0, 0), r=0.0075)
+    # the foot: heel, instep and a blunt toe, flat underneath, on a leather sole with a low heel
+    FT = [(-0.088, -0.402, 0.026, 0.03), (-0.075, -0.398, 0.042, 0.05), (-0.03, -0.388, 0.047, 0.062), (0.02, -0.388, 0.047, 0.062), (0.06, -0.402, 0.048, 0.048), (0.10, -0.412, 0.0505, 0.036), (0.14, -0.418, 0.0475, 0.028), (0.17, -0.423, 0.037, 0.021), (0.184, -0.427, 0.022, 0.013)]
+    FT = resample(FT, 25)
+    flat = lambda i, a: min(1.0, (0.436 + FT[i][1]) / max(1e-4, -math.sin(a) * FT[i][3])) if math.sin(a) < 0 else 1 + 0.03 * math.sin(i * 1.9) * math.exp(-((FT[i][0] - 0.085) / 0.035) ** 2)
+    tube(P, [V(sx * 0.10 * max(0, z) * 0.6, y, z) for z, y, _, _ in FT], [(w, h) for _, _, w, h in FT], 'Boot', n=26, up_hint=V(0, 1, 0), mod=flat)
+    SO = resample([(-0.09, 0.03), (-0.075, 0.044), (-0.02, 0.046), (0.04, 0.048), (0.10, 0.054), (0.145, 0.05), (0.178, 0.038), (0.192, 0.02)], 22)
+    tube(P, [V(sx * 0.10 * max(0, z) * 0.6, -0.44, z) for z, _ in SO], [(w, 0.0065) for _, w in SO], 'Leather', n=14, up_hint=V(0, 1, 0), tint=0.55)
+    tube(P, [V(0, -0.446, z) for z in (-0.088, -0.07, -0.03)], [(0.034, 0.006), (0.043, 0.006), (0.044, 0.006)], 'Leather', n=14, up_hint=V(0, 1, 0), tint=0.5)
+    ank = [V(math.sin(a) * 0.0555, -0.375 + 0.018 * math.cos(a), math.cos(a) * 0.064 + 0.006) for a in (TAU * k / 32 for k in range(32))]
+    ribbon(P, ank, [V(q.x, 0.012, q.z).normalized() for q in ank], 0.02, 0.005, 'Leather', closed=True, tint=0.95)  # ankle strap
+    buckle(P, V(sx * 0.061, -0.375, 0.006), w=0.022, h=0.027, r=0.0028, out=V(sx, 0, 0), mat='Brass')
+    finalize(P, 'Shin' + side_, kn)
 
 # ------------------------------------------------------------------ sword (grip at origin, blade along +Z) and scabbard
 P = Part()
-tube(P, [V(0, 0, -0.1), V(0, 0, 0.1)], [(0.02, 0.02), (0.021, 0.021)], 'Leather', n=12, up_hint=V(0, 1, 0), tint=1.0)
-for z in (-0.07, -0.035, 0.0, 0.035, 0.07):
-    ellipsoid(P, V(0, 0, z), (0.023, 0.023, 0.009), 'Leather', seg=10, rings=4, tint=1.2)  # wire-wrap ridges
-ellipsoid(P, V(0, 0, -0.125), (0.038, 0.038, 0.016), 'Iron', seg=18, rings=8, rot=Matrix.Rotation(math.pi / 2, 3, 'Y'))  # wheel pommel
-guard = [V(-0.13, -0.012, 0.11), V(-0.06, 0, 0.112), V(0.06, 0, 0.112), V(0.13, -0.012, 0.11)]
-tube(P, guard, [(0.016, 0.012), (0.018, 0.014), (0.018, 0.014), (0.016, 0.012)], 'Iron', n=8, up_hint=V(0, 1, 0), tip=V(0.14, -0.016, 0.11))
-BL = [(0.125, 0.03), (0.4, 0.027), (0.7, 0.024), (0.92, 0.018), (1.0, 0.01)]
-tube(P, [V(0, 0, z) for z, _ in BL], [(w, 0.0065) for _, w in BL], 'Metal', n=4, up_hint=V(0, 1, 0), tip=V(0, 0, 1.06))  # diamond-section blade
-tube(P, [V(0, 0, 0.13), V(0, 0, 0.75)], [(0.006, 0.0075), (0.004, 0.0072)], 'Iron', n=6, up_hint=V(0, 1, 0), tip=V(0, 0, 0.8))  # fuller
+GR = [V(0, 0, -0.105 + 0.0052 * k) for k in range(41)]
+tube(P, GR, [(0.0165 + 0.0035 * math.sin(math.pi * k / 40),) * 2 for k in range(41)], 'Leather', n=14, up_hint=V(0, 1, 0), mod=lambda i, a: 1 + 0.07 * math.cos(i * 1.55 + a))  # cord-bound grip
+ellipsoid(P, V(0, 0, 0.0), (0.0225, 0.0225, 0.006), 'Brass', seg=16, rings=6)
+for z in (-0.105, 0.103):
+    ellipsoid(P, V(0, 0, z), (0.0205, 0.0205, 0.006), 'Brass', seg=16, rings=6)
+ellipsoid(P, V(0, 0, -0.135), (0.036, 0.015, 0.036), 'Iron', seg=28, rings=10, deform=lambda p: V(p.x, max(-0.011, min(0.011, p.y)), p.z))  # wheel pommel
+for s2 in (-1, 1):
+    ellipsoid(P, V(0, s2 * 0.0105, -0.135), (0.016, 0.004, 0.016), 'Brass', seg=16, rings=6)
+GX = [(-0.142, -0.02, 0.012, 0.0135), (-0.13, -0.016, 0.0155, 0.015), (-0.10, -0.009, 0.0115, 0.0105), (-0.05, -0.002, 0.012, 0.0115), (0, 0, 0.0165, 0.017), (0.05, -0.002, 0.012, 0.0115), (0.10, -0.009, 0.0115, 0.0105), (0.13, -0.016, 0.0155, 0.015), (0.142, -0.02, 0.012, 0.0135)]
+GX = resample(GX, 25)
+tube(P, [V(x, y * 0.3, 0.117 - y * 0.9) for x, y, _, _ in GX], [(w, h) for _, _, w, h in GX], 'Iron', n=10, up_hint=V(0, 1, 0))  # cross-guard, its ends turned to the blade
+# blade: lens-edged with a fuller down the first two thirds (a real groove), drawn out to a point
+vs, fs, ts = [], [], []
+BL = resample([(0.118, 0.0300), (0.4, 0.0272), (0.7, 0.0238), (0.86, 0.0205), (0.96, 0.0145), (1.02, 0.0075), (1.055, 0.0012)], 28)
+for z, w in BL:
+    f = max(0.0, min(1.0, (0.76 - z) / 0.08)); tk = 0.0062 * (0.45 + 0.55 * w / 0.03)
+    g = tk * (1 - 0.62 * f)
+    for x, y in ((-1, 0), (-0.42, tk * 0.86), (-0.27, tk * 0.94), (0, g), (0.27, tk * 0.94), (0.42, tk * 0.86), (1, 0), (0.42, -tk * 0.86), (0.27, -tk * 0.94), (0, -g), (-0.27, -tk * 0.94), (-0.42, -tk * 0.86)):
+        vs.append(V(x * w, y, z)); ts.append(1.0)
+for i in range(len(BL) - 1):
+    for j in range(12):
+        a, b = i * 12 + j, i * 12 + (j + 1) % 12
+        fs.append((a, b, b + 12, a + 12))
+P.add(vs, fs, 'Metal', ts)
 finalize(P, 'Sword', None, subdiv_len=10)
 
 P = Part()
-SC = [(0.12, 0.042, 0.019), (0.5, 0.038, 0.017), (0.95, 0.03, 0.014)]
-tube(P, [V(0, 0, z) for z, _, _ in SC], [(w, t) for _, w, t in SC], 'Leather', n=12, up_hint=V(0, 1, 0), tip=V(0, 0, 1.02))
-tube(P, [V(0, 0, 0.11), V(0, 0, 0.16)], [(0.047, 0.023), (0.046, 0.022)], 'Iron', n=12, up_hint=V(0, 1, 0))  # locket
-tube(P, [V(0, 0, 0.9), V(0, 0, 0.99)], [(0.034, 0.017), (0.025, 0.013)], 'Iron', n=12, up_hint=V(0, 1, 0), tip=V(0, 0, 1.035))  # chape
+SC = resample([(0.115, 0.040, 0.0165), (0.5, 0.036, 0.015), (0.9, 0.029, 0.013), (0.99, 0.022, 0.011)], 24)
+tube(P, [V(0, 0, z) for z, _, _ in SC], [(w, t) for _, w, t in SC], 'Leather', n=20, up_hint=V(0, 1, 0), tip=V(0, 0, 1.03), mod=lambda i, a: 1 + 0.10 * math.exp(-(math.cos(a) / 0.16) ** 2), tint=0.75)
+for z0, z1, w, t in ((0.108, 0.165, 0.044, 0.0205), (0.29, 0.315, 0.0415, 0.0195)):
+    tube(P, [V(0, 0, z0), V(0, 0, z0 + 0.006), V(0, 0, z1 - 0.006), V(0, 0, z1)], [(w, t), (w + 0.002, t + 0.002), (w + 0.002, t + 0.002), (w, t)], 'Brass', n=20, up_hint=V(0, 1, 0))
+tube(P, [V(0, 0, 0.88), V(0, 0, 0.886), V(0, 0, 0.96), V(0, 0, 1.01)], [(0.033, 0.0165), (0.034, 0.0175), (0.028, 0.015), (0.017, 0.011)], 'Brass', n=20, up_hint=V(0, 1, 0), tip=V(0, 0, 1.045))  # chape
 finalize(P, 'Scabbard', None)
 
 # ------------------------------------------------------------------ realism pass: baked AO + weathering into the vertex colours
@@ -609,12 +724,16 @@ def bake_and_weather():
             a = ao[i].color[0]
             occ = 0.32 + 0.68 * (max(0.0, min(1.0, a)) ** 0.85)
             c = Vector(col[i].color[:3]) * occ
-            c *= 1 + 0.13 * noise.noise(w * 9.0) + 0.06 * noise.noise(w * 40.0)  # grime and blotches
             mat = MAT_ORDER[vmat[i]]
+            cloth = mat in ('Cloth', 'Sash', 'Hose')
+            c *= 1 + 0.13 * noise.noise(w * 9.0) + 0.06 * noise.noise(w * 40.0)  # grime and blotches
+            if cloth:  # sweat, rain and old stains, in broad patches
+                k = max(0.0, noise.noise(w * 5.0 + Vector((3, 7, 1))) + 0.12) * 0.75
+                c = Vector(ci * (1 - k + k * di) for ci, di in zip(c, (0.62, 0.52, 0.42)))
             if ob.name not in ('Sword', 'Scabbard'):
                 k = max(0.0, min(1.0, (0.5 - w.z) / 0.45)) * 0.75  # road dust creeping up from the boots
                 c = Vector(ci * (1 - k + k * di) for ci, di in zip(c, dust))
-            if mat in ('Steel', 'Iron', 'Mail'):
+            if mat in ('Steel', 'Iron', 'Mail', 'Brass'):
                 r = max(0.0, min(1.0, (1 - a) * 0.9 + 0.35 * noise.noise(w * 14.0)))  # rust settles where it stays damp
                 c = Vector(ci * (1 - r + r * ri) for ci, ri in zip(c, rust))
             col[i].color = (*c, 1.0)
