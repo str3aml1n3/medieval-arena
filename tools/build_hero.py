@@ -1,6 +1,7 @@
 """Procedurally builds the hero (an original medieval sell-sword) in Blender and exports glTF.
 
 Run:  blender --background --factory-startup --python tools/build_hero.py -- models/hero.glb [preview_dir]
+Without Blender installed: python3.11 -m venv v && v/bin/pip install 'bpy==4.2.*' && v/bin/python tools/build_hero.py -- models/hero.glb
 
 Built in game space (Y up, +Z forward), converted to Blender axes on the fly. Every part hangs off a
 named empty whose offset matches the rig in game.js (Hips, Spine, Neck, Head, Shoulder/Elbow/Hand L/R,
@@ -210,6 +211,35 @@ def curtain(part, cy, y0, y1, r0, r1, a0, a1, mat, rows=8, cols=24, depth=(1.0, 
     part.add(verts, faces, mat, tints)
 
 
+def mantle(part, prof, mat, rows=12, cols=72, hem=None, mod=None, tint=1.0, thick=0.008):
+    """Closed sheet all the way round the body. prof(u) -> (y, rx, rz_front, rz_back) for u = 0 (top) .. 1 (hem);
+    hem(a) -> extra drop at angle a (0 = front, +Z), for a cut or dagged edge."""
+    verts, faces, tints = [], [], []
+    for layer, off in ((0, 0.0), (1, -thick)):
+        for i in range(rows + 1):
+            u = i / rows
+            for j in range(cols):
+                a = TAU * j / cols
+                y, rx, rzf, rzb = prof(u)
+                if hem:
+                    y -= hem(a) * u ** 3  # the cut only shapes the lower edge
+                rz = rzf if math.cos(a) > 0 else rzb
+                rz = rzb + (rzf - rzb) * (0.5 + 0.5 * math.cos(a))
+                k = mod(i, j, u, a) if mod else 1.0
+                verts.append(V(math.sin(a) * (rx + off) * k, y, math.cos(a) * (rz + off) * k))
+                tints.append(tint(i, j, u) if callable(tint) else tint)
+    W = cols; S = (rows + 1) * W
+    for i in range(rows):
+        for j in range(cols):
+            a, b, c, d = i * W + j, i * W + (j + 1) % W, (i + 1) * W + (j + 1) % W, (i + 1) * W + j
+            faces.append((a, b, c, d)); faces.append((S + d, S + c, S + b, S + a))
+    for j in range(cols):  # hem and top edges join the two layers
+        jn = (j + 1) % W
+        faces.append((rows * W + j, rows * W + jn, S + rows * W + jn, S + rows * W + j))
+        faces.append((j, S + j, S + jn, jn))
+    part.add(verts, faces, mat, tints)
+
+
 def rivet(part, p, r=0.0075, mat='Iron'):
     ellipsoid(part, p, (r, r, r), mat, seg=6, rings=4)
 
@@ -362,16 +392,38 @@ for k in range(1, 3):
     rivet(P, strap[k] + V(0, 0, 0.01), r=0.006)
 for sx in (-1, 1):  # spaulders: a rounded cop cupping the shoulder, two narrow lames wrapping down the outside of the arm
     rot = Matrix.Rotation(sx * -0.5, 3, 'Z')
-    c = V(sx * 0.262, 0.528, 0.0)
-    ellipsoid(P, c, (0.084, 0.078, 0.098), 'Steel', seg=32, rings=16, deform=lambda p: V(p.x, p.y * (0.25 if p.y < 0 else 1), p.z), rot=rot)
-    for zz in (-0.06, 0.0, 0.06):
-        rivet(P, c + rot @ V(0.0, 0.055, zz), r=0.0055)
-    for k in (1, 2):
-        rk = Matrix.Rotation(sx * (-1.0 - 0.18 * k), 3, 'Z')
-        ck = V(sx * (0.3 + 0.008 * k), 0.49 - 0.04 * k, 0.0)
-        ellipsoid(P, ck, (0.074 - 0.006 * k, 0.026, 0.088 - 0.006 * k), 'Steel', seg=28, rings=10,
-                  deform=lambda p: V(p.x, p.y * (0.3 if p.y < 0 else 1), p.z), rot=rk, tint=0.95)
-        rivet(P, ck + rk @ V(0.0, 0.02, 0.0), r=0.005)
+    # bigger than before, with a rolled edge and three lames: the shoulder line is what reads from the camera behind
+    c = V(sx * 0.268, 0.532, -0.004)
+    cop = lambda p: V(p.x, p.y * (0.25 if p.y < 0 else 1), p.z)
+    ellipsoid(P, c, (0.104, 0.092, 0.118), 'Steel', seg=36, rings=18, deform=cop, rot=rot)
+    rim = Matrix.Rotation(sx * -0.5, 3, 'Z')
+    torus(P, c + rim @ V(0, -0.004, 0), (0.104, 0.118), 0.007, 'Steel', n_around=40, n_sides=6, tint=1.08)  # rolled edge
+    for zz in (-0.075, 0.0, 0.075):
+        rivet(P, c + rot @ V(0.0, 0.068, zz), r=0.0062)
+    for k in (1, 2, 3):
+        rk = Matrix.Rotation(sx * (-0.95 - 0.17 * k), 3, 'Z')
+        ck = V(sx * (0.312 + 0.01 * k), 0.5 - 0.042 * k, -0.004)
+        ellipsoid(P, ck, (0.092 - 0.007 * k, 0.03, 0.108 - 0.008 * k), 'Steel', seg=30, rings=10,
+                  deform=lambda p: V(p.x, p.y * (0.3 if p.y < 0 else 1), p.z), rot=rk, tint=0.97 - 0.03 * k)
+        rivet(P, ck + rk @ V(0.0, 0.024, 0.0), r=0.0055)
+# A red chaperon: a short mantle over the shoulders with a dagged (toothed) hem, the hood folded down behind the neck
+# and its long tail (a liripipe) hanging down the back. It gives the hero his own outline from behind, which is how
+# the game mostly sees him. It sits inside the shoulder pivots, under the spaulders, so the arms swing clear of it.
+def chaperon_prof(u):
+    e = math.sin(u * math.pi / 2) ** 0.8
+    return (0.612 - 0.2 * u, 0.098 + 0.145 * e, 0.096 + 0.09 * e, 0.1 + 0.082 * e)
+dag = lambda a: 0.032 * abs(((a * 14 / TAU) % 1.0) * 2 - 1) ** 1.5  # 14 rounded teeth round the hem
+folds = lambda i, j, u, a: 1 + 0.035 * u * math.sin(a * 9 + 0.6) * (0.6 + 0.4 * noise.noise(V(a * 2, u * 3, 1.7)))
+mantle(P, chaperon_prof, 'Sash', rows=14, cols=84, hem=dag, mod=folds, tint=lambda i, j, u: 0.82 + 0.2 * u, thick=0.007)
+torus(P, V(0, 0.61, 0.0), (0.1, 0.098), 0.014, 'Sash', n_around=32, n_sides=8, tint=0.8)  # rolled collar
+def hood_down(p):  # the hood lies folded on the upper back: flattened against the body, with a few soft creases
+    q = V(p.x, p.y, p.z * (0.55 if p.z > 0 else 1.0))
+    return q * (1 + 0.08 * noise.noise(V(q.x * 30, q.y * 18, q.z * 30)))
+ellipsoid(P, V(0, 0.545, -0.152), (0.118, 0.07, 0.062), 'Sash', seg=28, rings=14, deform=hood_down, tint=0.74)
+ellipsoid(P, V(0, 0.572, -0.12), (0.092, 0.038, 0.05), 'Sash', seg=24, rings=10, tint=0.62)  # the hood's opening, rolled
+lp = [V(0.0, 0.54, -0.205), V(0.008, 0.46, -0.222), V(0.018, 0.36, -0.212), V(0.026, 0.26, -0.196), V(0.032, 0.17, -0.186)]
+tube(P, lp, [(0.034, 0.02), (0.026, 0.017), (0.021, 0.014), (0.017, 0.012), (0.013, 0.01)], 'Sash', n=12,
+     up_hint=V(0, 0, 1), tip=V(0.034, 0.145, -0.184), tint=lambda i, j: 0.78 + 0.06 * math.cos(j))
 finalize(P, 'SpineMesh', spine)
 
 # ------------------------------------------------------------------ neck & head: bare-headed — face, shaggy hair, beard, a scar
@@ -441,19 +493,19 @@ finalize(P, 'HeadMesh', head)
 # ------------------------------------------------------------------ arms: quilted sleeves, couters, vambraces, gauntlets
 for side, (sx, sh, el, ha) in arms.items():
     P = Part()
-    U = resample([(0.03, 0.07, 0.068), (-0.05, 0.068, 0.064), (-0.13, 0.064, 0.06), (-0.21, 0.058, 0.056), (-0.3, 0.052, 0.05)], 14)
+    U = resample([(0.03, 0.078, 0.076), (-0.05, 0.077, 0.073), (-0.13, 0.072, 0.068), (-0.21, 0.064, 0.062), (-0.3, 0.056, 0.054)], 14)  # quilted: fuller than an arm
     delt = lambda i, a, sx=sx: 1 + 0.12 * max(0.0, math.cos(a)) ** 2 * math.exp(-(i / 4) ** 2)  # deltoid swells at the top of the arm
     tube(P, [V(0, y, 0) for y, _, _ in U], [(rx, rz) for _, rx, rz in U], 'Cloth', n=24, mod=combine(delt if sx > 0 else (lambda i, a: delt(i, a + math.pi)), channel_quilt(10)), tint=0.95)
     finalize(P, 'UpperArm' + side, sh)
 
     P = Part()
-    F = resample([(0.02, 0.05, 0.05), (-0.08, 0.05, 0.047), (-0.18, 0.044, 0.04), (-0.26, 0.038, 0.034)], 8)
+    F = resample([(0.02, 0.055, 0.055), (-0.08, 0.054, 0.051), (-0.18, 0.047, 0.043), (-0.26, 0.04, 0.036)], 8)
     tube(P, [V(0, y, 0) for y, _, _ in F], [(rx, rz) for _, rx, rz in F], 'Cloth', n=18, tint=0.95, mod=wrinkles(7 + sx, 0.04))
-    vb = resample([(-0.06, 0.06, 0.057), (-0.14, 0.058, 0.053), (-0.235, 0.05, 0.046)], 8)
+    vb = resample([(-0.06, 0.064, 0.061), (-0.14, 0.061, 0.056), (-0.235, 0.052, 0.048)], 8)
     tube(P, [V(0, y, 0) for y, _, _ in vb], [(rx, rz) for _, rx, rz in vb], 'Steel', n=28, tint=1.0,
          mod=lambda i, a: 1 + 0.03 * max(0.0, math.sin(a)) ** 8)  # a raised ridge down the back of the vambrace
     for y in (-0.08, -0.215):
-        torus(P, V(0, y, 0), (0.061 if y > -0.1 else 0.053, 0.058 if y > -0.1 else 0.049), 0.007, 'Leather', n_around=24, n_sides=6, tint=1.2)
+        torus(P, V(0, y, 0), (0.065 if y > -0.1 else 0.055, 0.062 if y > -0.1 else 0.051), 0.007, 'Leather', n_around=24, n_sides=6, tint=1.2)
         buckle(P, V(sx * 0.062, y, 0.0), w=0.018, h=0.016, out=V(sx, 0, 0))
     ellipsoid(P, V(0, 0.0, -0.035), (0.056, 0.056, 0.032), 'Steel', seg=20, rings=12)  # couter
     torus(P, V(0, 0.0, -0.035), (0.05, 0.05), 0.004, 'Steel', n_around=20, n_sides=5)
@@ -480,7 +532,7 @@ for side, (sx, sh, el, ha) in arms.items():
 # ------------------------------------------------------------------ legs: trousers, knee cops, strapped boots
 for side, (sx, hp, kn) in legs.items():
     P = Part()
-    TH = resample([(0.04, 0.09, 0.095), (-0.06, 0.088, 0.09), (-0.2, 0.078, 0.08), (-0.33, 0.066, 0.068), (-0.45, 0.058, 0.06)], 14)
+    TH = resample([(0.04, 0.097, 0.1), (-0.06, 0.096, 0.097), (-0.2, 0.085, 0.087), (-0.33, 0.071, 0.073), (-0.45, 0.06, 0.062)], 14)
     tube(P, [V(0, y, 0) for y, _, _ in TH], [(rx, rz) for _, rx, rz in TH], 'Cloth', n=24, tint=0.85, mod=wrinkles(11 + sx * 3, 0.035, 3.0))
     finalize(P, 'Thigh' + side, hp)
 
