@@ -3738,7 +3738,7 @@ addEventListener('wheel', e => { camDist = clamp(camDist + Math.sign(e.deltaY) *
 // (locked on: step back) and get up, Y draws or sheathes, R3 or View/Select toggles lock-on, the d-pad's left / right
 // switch beast and up / down zoom the camera, Start / Menu pauses. On the title and game-over screens A starts; in the pause menu B or Start resumes.
 // Hits and parries rumble the pad where the browser can.
-const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: false, sprint: false };
+const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: false, sprint: false, buzz: 0 };
 (function gamepadInput() {
   const BT = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
   const DZ = 0.18, prev = [];
@@ -3793,6 +3793,9 @@ const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: fa
       } else if (rx || ry) look(rx * 900 * rdt, ry * 700 * rdt); // full tilt: about 2.2 rad/s of turn at the default sensitivity
       // rumble with the camera shake: a hit taken or dealt, a parry
       if (shake > lastShake + 0.05) gp.vibrationActuator?.playEffect?.('dual-rumble', { duration: 60 + shake * 160, strongMagnitude: Math.min(1, shake * 1.2), weakMagnitude: Math.min(1, shake * 0.8) })?.catch?.(() => {});
+      // too winded to act: a short, light buzz on the small motor only, unlike a hit's thump
+      else if (gamepad.buzz) gp.vibrationActuator?.playEffect?.('dual-rumble', { duration: 70, strongMagnitude: 0, weakMagnitude: 0.45 })?.catch?.(() => {});
+      gamepad.buzz = 0;
     } finally {
       lastShake = shake;
       for (let i = 0; i < gp.buttons.length; i++) prev[i] = held(i);
@@ -4053,7 +4056,7 @@ const setBar = (el, v) => putStyle(el, 'clipPath', `inset(0 ${(100 - clamp(v, 0,
 const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge']); let threatEls = null;
 // an action refused for want of stamina: the stamina bar flashes red and shakes, once per press
 let windedT = 0;
-function winded() { if (windedT < 0.2) SFX.winded(); windedT = 0.45; } // the breath at most once per flash
+function winded() { if (windedT < 0.2) { SFX.winded(); gamepad.buzz = 1; } windedT = 0.45; } // the breath at most once per flash
 function updateHUD(dt) {
   windedT = Math.max(0, windedT - dt); H('pst').classList.toggle('winded', windedT > 0);
   P.ghostHp = damp(P.ghostHp, P.hp, 3, dt);
