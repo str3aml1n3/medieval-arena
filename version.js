@@ -1,2 +1,2 @@
 // Build stamp shown in the menus. Bumped by tools/bump_version.py with every change.
-export const BUILD = { build: 41, date: '2026-12-23T14:25Z' };
+export const BUILD = { build: 42, date: '2026-12-23T15:28Z' };
