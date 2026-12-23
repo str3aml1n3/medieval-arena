@@ -1,6 +1,7 @@
 """Procedurally builds the Thornbeak (an original creature) in Blender and exports it as glTF.
 
 Run:  blender --background --factory-startup --python tools/build_thornbeak.py -- models/thornbeak.glb [preview_dir]
+Without Blender installed: python3.11 -m venv v && v/bin/pip install 'bpy==4.2.*' && v/bin/python tools/build_thornbeak.py -- models/thornbeak.glb
 
 The model is built in the game's coordinate system (Y up, +Z forward) and converted to Blender's
 (Z up, -Y forward) on the fly, so the exported glTF lands exactly in game space. Every body part
@@ -320,9 +321,19 @@ ellipsoid(P, V(0, 0.05, 0.03), (0.2, 0.18, 0.26), 'Plume', seg=24, rings=14, tin
 for sx in (-1, 1):
     ellipsoid(P, V(sx * 0.12, 0.14, 0.13), (0.085, 0.045, 0.12), 'Plume', seg=12, rings=8, tint=0.7)  # heavy brow
     ellipsoid(P, V(sx * 0.155, 0.075, 0.155), (0.045, 0.045, 0.045), 'Eye', seg=14, rings=10)
-beak = [(V(0, 0.02, 0.17), 0.13, 0.11), (V(0, 0.015, 0.33), 0.11, 0.095), (V(0, 0.0, 0.5), 0.085, 0.072),
-        (V(0, -0.02, 0.64), 0.06, 0.052), (V(0, -0.05, 0.75), 0.04, 0.036), (V(0, -0.1, 0.81), 0.022, 0.022)]
-tube(P, [b[0] for b in beak], [(b[1], b[2]) for b in beak], 'Bone', n=12, tip=V(0, -0.17, 0.8), up_hint=V(0, 1, 0), grad=(0.9, 1.15))
+# A raptor's beak, not a bill: deep and narrow, an arched ridge, and a hook that curls down past the lower jaw. It
+# darkens toward the tip, and a row of thorn-like serrations along each cutting edge gives the creature its name.
+beak = [(V(0, 0.04, 0.17), 0.112, 0.13), (V(0, 0.065, 0.33), 0.094, 0.122), (V(0, 0.058, 0.49), 0.074, 0.1),
+        (V(0, 0.012, 0.62), 0.054, 0.074), (V(0, -0.06, 0.72), 0.038, 0.052), (V(0, -0.15, 0.775), 0.026, 0.032),
+        (V(0, -0.22, 0.765), 0.016, 0.018)]
+tube(P, [b[0] for b in beak], [(b[1], b[2]) for b in beak], 'Bone', n=16, tip=V(0, -0.27, 0.735), up_hint=V(0, 1, 0), grad=(1.05, 0.45))
+tube(P, [V(0, 0.1, 0.2), V(0, 0.13, 0.36), V(0, 0.12, 0.5), V(0, 0.07, 0.62)], [(0.022, 0.02), (0.02, 0.018), (0.016, 0.014), (0.01, 0.01)],
+     'Bone', n=8, up_hint=V(0, 1, 0), grad=(1.1, 0.8))  # the arched ridge (culmen)
+ellipsoid(P, V(0, 0.04, 0.17), (0.125, 0.13, 0.05), 'Rust', seg=18, rings=8, tint=0.8)  # fleshy cere at the base
+for sx in (-1, 1):
+    for k in range(6):  # serrations ("thorns") along the cutting edge, pointing down and back
+        z = 0.26 + k * 0.065; y = 0.045 - 0.11 * (k / 5) ** 1.6 - 0.09 + 0.01 * k
+        spike(P, V(sx * (0.085 - 0.006 * k), y, z), V(sx * 0.25, -1, -0.35), 0.075 - 0.004 * k, 0.017 - 0.0012 * k, 'Bone', bend=V(0, 0, -0.04), tint=0.75)
 spike(P, V(0, 0.2, -0.02), V(0, 0.65, -1), 0.5, 0.06, 'Bone', bend=V(0, -0.25, -0.1))
 for sx in (-1, 1):
     spike(P, V(sx * 0.1, 0.17, -0.04), V(sx * 0.35, 0.55, -1), 0.36, 0.045, 'Bone', bend=V(0, -0.2, 0))
@@ -334,8 +345,8 @@ for i in range(18):
 finalize(P, 'HeadMesh', head)
 
 P = Part()
-jaw_s = [(V(0, 0.0, 0.0), 0.11, 0.05), (V(0, -0.01, 0.18), 0.085, 0.045), (V(0, -0.02, 0.34), 0.055, 0.034), (V(0, -0.02, 0.46), 0.03, 0.02)]
-tube(P, [b[0] for b in jaw_s], [(b[1], b[2]) for b in jaw_s], 'Bone', n=10, tip=V(0, -0.015, 0.53), grad=(0.85, 1.1))
+jaw_s = [(V(0, 0.0, 0.0), 0.1, 0.06), (V(0, -0.012, 0.18), 0.08, 0.052), (V(0, -0.022, 0.34), 0.054, 0.04), (V(0, -0.02, 0.46), 0.032, 0.026)]
+tube(P, [b[0] for b in jaw_s], [(b[1], b[2]) for b in jaw_s], 'Bone', n=12, tip=V(0, -0.01, 0.54), grad=(0.95, 0.55))
 finalize(P, 'JawMesh', jaw)
 
 # ------------------------------------------------------------------ tail: fanned quills with bone tips
@@ -366,20 +377,24 @@ for side, (sx, hip, knee, ankle) in legs.items():
     P = Part()
     n = 12
     path = [V(0, -0.58 * i / (n - 1), 0) for i in range(n)]
-    tube(P, path, [((0.095 - 0.03 * i / n) * (1.07 if i % 2 else 1), (0.085 - 0.025 * i / n) * (1.07 if i % 2 else 1)) for i in range(n)], 'Scale', n=10, up_hint=V(0, 0, 1))
-    spike(P, V(0, -0.2, -0.06), V(0, -0.3, -1), 0.17, 0.035, 'Claw', bend=V(0, 0.15, 0))
+    # sturdier than before (the shins read as sticks under that body), with ridged scale rings
+    tube(P, path, [((0.128 - 0.045 * i / n) * (1.08 if i % 2 else 1), (0.115 - 0.04 * i / n) * (1.08 if i % 2 else 1)) for i in range(n)], 'Scale', n=14, up_hint=V(0, 0, 1))
+    spike(P, V(0, -0.2, -0.085), V(0, -0.3, -1), 0.24, 0.048, 'Claw', bend=V(0, 0.15, 0))
     finalize(P, 'Shin' + side, knee)
 
     P = Part()
-    ellipsoid(P, V(0, 0, 0), (0.075, 0.07, 0.08), 'Scale', seg=12, rings=8)
-    for a in (-0.5, 0.0, 0.5):
+    ellipsoid(P, V(0, 0, 0), (0.095, 0.085, 0.1), 'Scale', seg=14, rings=10)
+    for a in (-0.55, 0.0, 0.55):  # three long front toes with knuckles and big hooked talons
         f = V(math.sin(a), 0, math.cos(a))
-        pts = [V(0, -0.02, 0) + f * 0.0, V(0, -0.05, 0) + f * 0.14, V(0, -0.06, 0) + f * 0.27]
-        tube(P, pts, [(0.05, 0.042), (0.044, 0.036), (0.036, 0.03)], 'Scale', n=8, up_hint=V(0, 1, 0), tip=None)
-        spike(P, pts[-1] + f * 0.02, f + V(0, -0.35, 0), 0.14, 0.03, 'Claw', bend=V(0, -0.35, 0))
-    back = [V(0, -0.03, 0), V(0, -0.05, -0.11)]
-    tube(P, back, [(0.035, 0.03), (0.03, 0.026)], 'Scale', n=8, up_hint=V(0, 1, 0))
-    spike(P, back[-1] + V(0, 0, -0.02), V(0, -0.4, -1), 0.09, 0.022, 'Claw', bend=V(0, -0.3, 0))
+        L = 0.36 if a == 0 else 0.31
+        pts = [V(0, -0.02, 0), V(0, -0.045, 0) + f * (L * 0.4), V(0, -0.058, 0) + f * (L * 0.75), V(0, -0.062, 0) + f * L]
+        tube(P, pts, [(0.064, 0.054), (0.056, 0.048), (0.05, 0.042), (0.042, 0.036)], 'Scale', n=10, up_hint=V(0, 1, 0), tip=None)
+        for q in (1, 2):
+            ellipsoid(P, pts[q], (0.06, 0.05, 0.035), 'Scale', seg=10, rings=6, tint=1.1)
+        spike(P, pts[-1] + f * 0.025, f + V(0, -0.25, 0), 0.2, 0.042, 'Claw', bend=V(0, -0.45, 0))
+    back = [V(0, -0.03, 0), V(0, -0.055, -0.15)]
+    tube(P, back, [(0.045, 0.038), (0.038, 0.032)], 'Scale', n=10, up_hint=V(0, 1, 0))
+    spike(P, back[-1] + V(0, 0, -0.025), V(0, -0.4, -1), 0.13, 0.032, 'Claw', bend=V(0, -0.3, 0))
     finalize(P, 'Foot' + side, ankle)
 
 tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in OBJS)
