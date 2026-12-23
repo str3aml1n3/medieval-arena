@@ -3517,6 +3517,9 @@ function startRound(n) {
 function onBeastDeath() {
   if (beasts.every(e => e.dead) && game.state === 'play') {
     game.state = 'between'; game.betweenT = 4.2;
+    // the breather heals: the same 45% as ever, but it flows back into the bar over the pause instead of landing at
+    // the next gong, so "catch your breath" is something you see
+    game.healLeft = Math.min(P.maxHp - P.hp, P.maxHp * 0.45);
     setTimeout(() => showMsg('VICTORY', 'catch your breath', 3), 600);
   }
 }
@@ -4322,7 +4325,10 @@ function tick(rdt) {
     separate();
     if (game.state === 'between') {
       game.betweenT -= rdt;
-      if (game.betweenT <= 0) { P.hp = Math.min(P.maxHp, P.hp + P.maxHp * 0.45); startRound(game.round + 1); }
+      if (game.healLeft > 0 && P.state !== 'dead' && game.betweenT < 3.6) { // after the last kill's hit-stop and slow-mo
+        const h = Math.min(game.healLeft, P.maxHp * 0.45 / 2.6 * rdt); P.hp = Math.min(P.maxHp, P.hp + h); game.healLeft -= h;
+      }
+      if (game.betweenT <= 0) { if (P.state !== 'dead') P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; startRound(game.round + 1); }
     }
   } else {
     applyHero(POSE.relaxed, 6, dt);
