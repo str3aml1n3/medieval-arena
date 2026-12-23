@@ -1653,7 +1653,10 @@ const Daylight = (() => {
       st.sunI = 1.45 * smoothstep(0.0, 0.18, -SUN_DIR.y); // a bright moon: the fight has to stay readable at night
     }
     // moonlit nights: dark, but you can still read the fight; the cold back light keeps rims on the hero and the beasts
-    st.fillI = 1.1 * lerp(0.5, 1, st.day); st.hemiI = 0.55 * lerp(0.95, 1, st.day);
+    // twilight: the sun is on the horizon and the moon not yet up, so neither lights much; the glowing sky does, so the
+    // sky light rises around the switch (without it, dawn and dusk were darker than midnight)
+    const twi = Math.exp(-((SUN_DIR.y / 0.12) ** 2)), TWI_F = 1.6;
+    st.fillI = 1.1 * lerp(0.5, 1, st.day) * (1 + TWI_F * 0.5 * twi); st.hemiI = 0.55 * lerp(0.95, 1, st.day) * (1 + TWI_F * twi);
     hemi.color.copy(HEMI_NIGHT).lerp(HEMI_DAY, st.day); hemi.groundColor.copy(GROUND_NIGHT).lerp(GROUND_DAY, st.day);
     st.fog.copy(FOG_NIGHT).lerp(FOG_DAY, st.day).lerp(FOG_DUSK, st.dusk * 0.55);
     st.fogWet.copy(FOG_NIGHT).lerp(new THREE.Color(0x676d71), st.day);
