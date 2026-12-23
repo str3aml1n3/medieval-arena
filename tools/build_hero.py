@@ -5,7 +5,11 @@ Without Blender installed: python3.13 -m venv v && v/bin/pip install 'bpy==5.3.*
 
 Built in game space (Y up, +Z forward), converted to Blender axes on the fly. Every part hangs off a
 named empty whose offset matches the rig in game.js (Hips, Spine, Neck, Head, Shoulder/Elbow/Hand L/R,
-Hip/Knee L/R). The head itself isn't here: game.js sculpts it (buildFace) and hangs it on the Head joint. The sword (grip at origin, blade along +Z) and scabbard are separate root nodes so the
+Hip/Knee L/R). Head, hair, beard and hands are sculpted in hero_flesh.py.
+
+The clothed body under the armour (Body: shirt, sleeves, skirt and mail hem, hose) is one piece in the Hero's own space that
+bends at the joints. Each vertex follows two of them (JOINTS), blended: the _SKIN attribute holds (first, second, share of
+the second), and game.js turns it into a skinned mesh. The sword (grip at origin, blade along +Z) and scabbard are separate root nodes so the
 game can move the sword between hand and hip.
 
 Realism pass: large panels are subdivided, then Cycles bakes ambient occlusion into the vertex colours
@@ -16,7 +20,10 @@ Every part carries texture coordinates that wrap round it without a break, at a 
 material (REPEAT), so the game can lay its normal maps (textures/hero-*.jpg, made by tools/build_normals.py) over them.
 """
 import bpy, bmesh, math, random, sys, os
+import numpy as np
 from mathutils import Vector, Matrix, noise
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hero_flesh as flesh
 
 random.seed(5)
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -33,9 +40,10 @@ def G(v):
 
 
 # ------------------------------------------------------------------ materials (named; the game swaps in its own)
-MAT_ORDER = ['Leather', 'Cloth', 'Hose', 'Sash', 'Boot', 'Brig', 'Steel', 'Iron', 'Brass', 'Metal', 'Mail']
+MAT_ORDER = ['Leather', 'Cloth', 'Hose', 'Sash', 'Boot', 'Brig', 'Steel', 'Iron', 'Brass', 'Metal', 'Mail', 'Skin', 'Hair', 'Eye']
+JOINTS = ['Hips', 'Spine', 'ShoulderL', 'ElbowL', 'ShoulderR', 'ElbowR', 'HipL', 'KneeL', 'HipR', 'KneeR']
 # how often each material's texture repeats per metre
-REPEAT = {'Leather': 5.0, 'Cloth': 5.0, 'Hose': 7.0, 'Sash': 6.0, 'Boot': 4.5, 'Brig': 5.0, 'Steel': 4.5, 'Iron': 6.0, 'Brass': 6.0, 'Metal': 4.0, 'Mail': 9.0}
+REPEAT = {'Leather': 5.0, 'Cloth': 5.0, 'Hose': 7.0, 'Sash': 6.0, 'Boot': 4.5, 'Brig': 5.0, 'Steel': 4.5, 'Iron': 6.0, 'Brass': 6.0, 'Metal': 4.0, 'Mail': 9.0, 'Skin': 16.0, 'Hair': 6.0, 'Eye': 1.0}
 MATS = {}
 
 
@@ -66,6 +74,9 @@ make_mat('Steel', (0.36, 0.38, 0.41), 0.5, metal=0.8)
 make_mat('Iron', (0.12, 0.12, 0.13), 0.62, metal=0.7)
 make_mat('Metal', (0.6, 0.63, 0.67), 0.3, metal=1.0)
 make_mat('Mail', (0.2, 0.21, 0.23), 0.55, metal=0.75)
+make_mat('Skin', (1, 1, 1), 0.6)  # these three carry their whole colour in the vertices
+make_mat('Hair', (1, 1, 1), 0.6)
+make_mat('Eye', (1, 1, 1), 0.15)
 
 
 # ------------------------------------------------------------------ geometry helpers (game space)
@@ -74,12 +85,16 @@ class Part:
         self.bm = bmesh.new()
         self.col = self.bm.verts.layers.float_color.new('Col')
         self.uv = self.bm.loops.layers.uv.new('UVMap')
+        self.skin = self.bm.verts.layers.float_vector.new('_SKIN')
 
-    def add(self, verts, faces, mat, tints, uvs=None):
-        """uvs: per face, one (u, v) per corner, in texture repeats; without it the part is box-projected."""
+    def add(self, verts, faces, mat, tints, uvs=None, bend=None):
+        """uvs: per face, one (u, v) per corner, in texture repeats; without it the part is box-projected.
+        tints: a shade or an RGB colour per vertex. bend(p) -> (joint, joint, share of the second), for the Body."""
         vs = []
         for p, t in zip(verts, tints):
-            v = self.bm.verts.new(G(p)); v[self.col] = (t, t, t, 1.0); vs.append(v)
+            v = self.bm.verts.new(G(p)); v[self.col] = (*t, 1.0) if hasattr(t, '__len__') else (t, t, t, 1.0); vs.append(v)
+            if bend:
+                a, b, w = bend(p); v[self.skin] = (JOINTS.index(a), JOINTS.index(b), w)
         mi = MAT_ORDER.index(mat); rep = REPEAT[mat]
         for k, f in enumerate(faces):
             if len(set(f)) < 3:
@@ -117,7 +132,7 @@ def resample(rows, n):
     return out
 
 
-def tube(part, path, radii, mat, n=16, tip=None, cap=True, up_hint=V(0, 0, 1), tint=1.0, mod=None, grad=(1.0, 1.0), endcap=True):
+def tube(part, path, radii, mat, n=16, tip=None, cap=True, up_hint=V(0, 0, 1), tint=1.0, mod=None, grad=(1.0, 1.0), endcap=True, bend=None):
     fr = frames(path, up_hint)
     verts, faces, tints, uvs = [], [], [], []
     L = len(path); rep = REPEAT[mat]
@@ -151,7 +166,7 @@ def tube(part, path, radii, mat, n=16, tip=None, cap=True, up_hint=V(0, 0, 1), t
         base = (L - 1) * n
         for j in range(n):
             faces.append((base + j, base + (j + 1) % n, c)); uvs.append((disc(-1, j), disc(-1, j + 1), (0, 0)))
-    part.add(verts, faces, mat, tints, uvs)
+    part.add(verts, faces, mat, tints, uvs, bend)
 
 
 def ellipsoid(part, center, radii, mat, seg=20, rings=14, deform=None, rot=None, tint=1.0):
@@ -198,10 +213,10 @@ def smooth_rows(rows, n):
     return out
 
 
-def shell(part, rows, mat, cols=32, n=None, a0=None, a1=None, mod=None, dy=None, thick=0.0, tint=1.0, pw=2.0):
+def shell(part, rows, mat, cols=32, n=None, a0=None, a1=None, mod=None, dy=None, thick=0.0, tint=1.0, pw=2.0, at=None, bend=None):
     """A sheet wrapped round the Y axis: rows of (y, half width, front depth, back depth), top to bottom. All the way
     round, or from angle a0 to a1. mod(i, j, u, a) scales the radius, dy(u, a) lifts the row (u = 0 top .. 1 hem).
-    With a thickness it gets an inside and closed edges, so it holds up when seen from below."""
+    at moves the whole sheet. With a thickness it gets an inside and closed edges, so it holds up when seen from below."""
     if n:
         rows = smooth_rows(rows, n)
     closed = a0 is None
@@ -247,7 +262,9 @@ def shell(part, rows, mat, cols=32, n=None, a0=None, a1=None, mod=None, dy=None,
                     q = (i * W + j, S + i * W + j, S + (i + 1) * W + j, (i + 1) * W + j); (u0, v0), (_, v1) = U(i, j), U(i + 1, j)
                     w = ((u0, v0), (u0 + e, v0), (u0 + e, v1), (u0, v1))
                     faces.append(q if j == 0 else q[::-1]); uvs.append(w if j == 0 else w[::-1])
-    part.add(verts, faces, mat, tints, uvs)
+    if at:
+        verts = [v + at for v in verts]
+    part.add(verts, faces, mat, tints, uvs, bend)
 
 
 def dome(part, center, radii, mat, rot, th_max=1.57, seg=32, rings=10, mod=None, thick=0.004, tint=1.0):
@@ -336,10 +353,12 @@ def finalize(part, name, parent, subdiv_len=0.045):
     long_edges = [e for e in bm.edges if e.calc_length() > subdiv_len]
     if long_edges:  # give big flat panels enough vertices to carry baked shading
         bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=1, use_grid_fill=True)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f.material_index < MAT_ORDER.index('Skin')])
     for e in bm.edges:  # crisp plate edges, smooth everything else
-        if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(48):
+        if len(e.link_faces) == 2 and e.link_faces[0].material_index < MAT_ORDER.index('Skin') and e.calc_face_angle(0.0) > math.radians(48):
             e.smooth = False
+    if name != 'Body':
+        bm.verts.layers.float_vector.remove(part.skin)
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     for m in MAT_ORDER:
         me.materials.append(MATS[m])
@@ -394,17 +413,39 @@ def torso_rows(y0, y1, n, off):
     return [(y, *(r + off for r in along(TORSO, y))) for y in (y0 + (y1 - y0) * k / (n - 1) for k in range(n))]
 
 
-# ------------------------------------------------------------------ hips: hose, faulds, mail hem, coat skirt, belts, pouch, dagger
-P = Part()
-shell(P, [(0.12, 0.158, 0.118, 0.110), (0.04, 0.165, 0.122, 0.118), (-0.05, 0.168, 0.118, 0.128), (-0.12, 0.155, 0.105, 0.115), (-0.17, 0.12, 0.08, 0.09)], 'Hose', cols=28, tint=0.8, pw=2.3)
-# the gambeson goes on below the armour as a pleated, quilted skirt, slit front and back for walking and riding
+# ------------------------------------------------------------------ the clothed body, bending; then hips: faulds, belts, pouch, dagger
+B = Part()  # the body, in the Hero's space
+HIPS, SPINE = V(0, 0.98, 0), V(0, 1.08, 0)
+ease = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(max(0.0, min(1.0, (x - a) / (b - a))))
+waist = lambda p: ('Hips', 'Spine', ease(p.y, 1.02, 1.14))
+LR = lambda p: 'L' if p.x > 0 else 'R'
+shell(B, [(1.10, 0.158, 0.118, 0.110), (1.02, 0.165, 0.122, 0.118), (0.93, 0.168, 0.118, 0.128), (0.86, 0.155, 0.105, 0.115), (0.81, 0.12, 0.08, 0.09)], 'Hose', cols=28, tint=0.8, pw=2.3, bend=waist)
+shell(B, [(y + SPINE.y, *r) for y, *r in torso_rows(-0.06, 0.58, 20, 0.0)], 'Cloth', cols=48, pw=2.3, bend=waist)
+# the gambeson goes on below the armour as a pleated, quilted skirt, slit front and back; each half lifts with its leg
+lift = lambda k: lambda p: ('Hips', 'Hip' + LR(p), k * ease(HIPS.y - p.y, 0.0, 0.20) * ease(abs(p.x), 0.0, 0.05))
 pleat = lambda i, j, u, a: 1 + 0.05 * u * math.sin(a * 11 + 0.8) + 0.05 * u * noise.noise(V(math.cos(a) * 2, u, math.sin(a) * 2))
 for a0, a1 in ((0.09, math.pi - 0.09), (math.pi + 0.09, TAU - 0.09)):
-    shell(P, [(0.02, 0.176, 0.132, 0.132), (-0.08, 0.190, 0.146, 0.150), (-0.17, 0.202, 0.160, 0.166), (-0.265, 0.216, 0.174, 0.182)], 'Cloth',
+    shell(B, [(0.02, 0.176, 0.132, 0.132), (-0.08, 0.190, 0.146, 0.150), (-0.17, 0.202, 0.160, 0.166), (-0.265, 0.216, 0.174, 0.182)], 'Cloth', at=HIPS, bend=lift(0.88),
           cols=44, a0=a0, a1=a1, mod=pleat, thick=0.012, n=9, dy=lambda u, a: 0.012 * u * math.sin(a * 3), tint=lambda i, j, u: 1.0 - 0.18 * u)
-# the hem of a mail shirt between the two, cut in shallow points
-shell(P, [(0.03, 0.182, 0.138, 0.138), (-0.05, 0.194, 0.150, 0.154), (-0.155, 0.207, 0.164, 0.170)], 'Mail', cols=72, thick=0.006, n=7, mod=lambda i, j, u, a: 1 + 0.03 * u * math.sin(a * 7),
+# the hem of a mail shirt over it, cut in shallow points
+shell(B, [(0.03, 0.182, 0.138, 0.138), (-0.05, 0.194, 0.150, 0.154), (-0.155, 0.207, 0.164, 0.170)], 'Mail', cols=72, thick=0.006, n=7, at=HIPS, bend=lift(0.88), mod=lambda i, j, u, a: 1 + 0.03 * u * math.sin(a * 7),
       dy=lambda u, a: 0.022 * u ** 3 * abs(((a * 12 / TAU) % 1.0) * 2 - 1))
+for side_, sx in (('L', 1), ('R', -1)):
+    # sleeve: one quilted tube from inside the chest, over the shoulder and down to the wrist
+    arm = smooth_rows([(0.13, 0.500, 0.060, 0.075), (0.19, 0.500, 0.066, 0.080), (0.243, 0.478, 0.077, 0.081), (0.267, 0.425, 0.080, 0.078), (0.27, 0.35, 0.075, 0.076), (0.27, 0.28, 0.067, 0.068),
+                       (0.27, 0.215, 0.060, 0.061), (0.27, 0.165, 0.057, 0.058), (0.27, 0.10, 0.054, 0.054), (0.27, 0.02, 0.046, 0.046), (0.27, -0.045, 0.038, 0.040)], 44)
+    path = [SPINE + V(sx * x, y, 0) for x, y, _, _ in arm]
+    crumple = lambda i, a, sx=sx: 1 + 0.03 * noise.noise(V(math.cos(a) * 1.5, i * 0.35 + sx * 5, math.sin(a) * 1.5)) + 0.035 * math.sin(i * 2.1 + 2 * math.sin(a)) * math.exp(-((i - 28) / 3.5) ** 2) * max(0, math.sin(a))
+    elbow = SPINE.y + 0.2
+    tube(B, path, [(rx, rz) for _, _, rx, rz in arm], 'Cloth', n=32, mod=crumple, cap=False, endcap=False, tint=0.95,
+         bend=lambda p, s=side_: ('Shoulder' + s, 'Elbow' + s, ease(elbow - p.y, -0.05, 0.05)) if p.y < elbow + 0.06 else ('Spine', 'Shoulder' + s, ease(abs(p.x) + max(0, 1.56 - p.y) * 1.2, 0.17, 0.30)))
+    # hose: one tube from the hip to inside the boot
+    shell(B, smooth_rows([(0.06, 0.082, 0.082, 0.090), (0.0, 0.100, 0.100, 0.112), (-0.10, 0.098, 0.104, 0.104), (-0.20, 0.088, 0.098, 0.092), (-0.31, 0.073, 0.082, 0.077), (-0.40, 0.061, 0.066, 0.065),
+                          (-0.44, 0.057, 0.060, 0.060), (-0.50, 0.056, 0.055, 0.062), (-0.58, 0.056, 0.050, 0.066)], 40), 'Hose', cols=32, at=HIPS + V(sx * 0.1, -0.04, 0), tint=0.95,
+          mod=lambda i, j, u, a, sx=sx: 1 + 0.05 * noise.noise(V(math.cos(a) * 1.4 + sx * 3, u * 9, math.sin(a) * 1.4)),
+          bend=lambda p, s=side_: ('Hip' + s, 'Knee' + s, ease(0.50 - p.y, -0.06, 0.05)) if p.y < 0.60 else ('Hips', 'Hip' + s, ease(0.98 - p.y, -0.03, 0.07)))
+
+P = Part()
 for k, y in enumerate((0.055, 0.0)):  # two faulds: the brigandine's plates carry on over the hips
     r = 0.183 + 0.009 * k
     shell(P, [(y, r, r * 0.765, r * 0.765), (y - 0.03, r + 0.008, r * 0.78 + 0.007, r * 0.78 + 0.007), (y - 0.062, r + 0.013, r * 0.79 + 0.011, r * 0.79 + 0.011), (y - 0.061, r + 0.002, r * 0.79, r * 0.79)], 'Brig', cols=48, tint=1.0 - 0.08 * k)
@@ -449,7 +490,6 @@ finalize(P, 'HipsMesh', hips)
 
 # ------------------------------------------------------------------ spine: gambeson, brigandine, red chaperon, spaulders
 P = Part()
-shell(P, torso_rows(-0.06, 0.58, 20, 0.0), 'Cloth', cols=48, pw=2.3)
 ellipsoid(P, V(0, 0.575, 0), (0.088, 0.02, 0.085), 'Cloth', seg=24, rings=6)
 for sx in (-1, 1):  # the padded shoulder: a ball joint the arm turns in, sloping up to the neck
     ellipsoid(P, V(sx * 0.252, 0.488, 0), (0.083, 0.08, 0.09), 'Cloth', seg=24, rings=14, tint=0.9)
@@ -505,7 +545,7 @@ def folds(i, j, u, a):
     return 1 + (0.115 if f > 0 else 0.115 - 0.075 * back(a) ** 0.5) * u ** 1.3 * f + 0.05 * u * noise.noise(V(math.sin(a) * 2.2, u * 2.5, math.cos(a) * 2.2 + 4))
 
 
-shell(P, [(0.625, 0.088, 0.088, 0.090), (0.592, 0.120, 0.102, 0.112), (0.565, 0.168, 0.120, 0.135), (0.530, 0.214, 0.141, 0.160),
+shell(P, [(0.605, 0.090, 0.090, 0.092), (0.588, 0.120, 0.102, 0.112), (0.565, 0.168, 0.120, 0.135), (0.530, 0.214, 0.141, 0.160),
           (0.480, 0.243, 0.165, 0.190), (0.430, 0.252, 0.182, 0.207), (0.395, 0.255, 0.189, 0.212)], 'Sash',
       cols=DAGS * 9, n=16, mod=folds, dy=hem, pw=2.15,
       tint=lambda i, j, u: (0.95 + 0.30 * u * fold(u, TAU * j / (DAGS * 9))) * (1.0 - 0.32 * max(0.0, u - 0.75) / 0.25))
@@ -513,7 +553,7 @@ shell(P, [(0.625, 0.088, 0.088, 0.090), (0.592, 0.120, 0.102, 0.112), (0.565, 0.
 
 def cowl(a):  # (outward, height, thickness, tallness) of the thrown-back hood round the neck
     b = back(a) ** 0.8
-    return 0.103 + 0.034 * b, 0.607 + 0.004 * side(a) - 0.022 * b, 0.021 + 0.034 * b, 0.026 + 0.034 * b
+    return 0.103 + 0.034 * b, 0.590 + 0.006 * side(a) - 0.005 * b, 0.020 + 0.035 * b, 0.022 + 0.038 * b
 
 
 rows_, cols_ = 14, 64
@@ -547,13 +587,46 @@ for sx in (-1, 1):  # spaulders: a ridged cop over each shoulder joint; the lame
         stud(P, c + rot @ d * 1.03, rot @ d.normalized(), r=0.0065)
 finalize(P, 'SpineMesh', spine)
 
-# ------------------------------------------------------------------ arms: quilted sleeves, lames, couters, vambraces, gauntlets
+# ------------------------------------------------------------------ head: sculpted flesh, eyes, hair, beard
+def thin(v, f, c, ratio):
+    """Fewer triangles, spent where the surface curves (the sculpture comes off its grid far too dense)."""
+    me = bpy.data.meshes.new('thin'); me.from_pydata(v.tolist(), [], f.tolist())
+    a = me.color_attributes.new('C', 'FLOAT_COLOR', 'POINT'); a.data.foreach_set('color', np.concatenate([c, np.ones((len(c), 1))], 1).astype(np.float32).ravel())
+    ob = bpy.data.objects.new('thin', me); scn.collection.objects.link(ob)
+    m = ob.modifiers.new('thin', 'DECIMATE'); m.ratio = ratio
+    q = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    v = np.array([p.co[:] for p in q.vertices], np.float32); q.calc_loop_triangles(); f = np.array([p.vertices[:] for p in q.loop_triangles]); c = np.array([p.color[:3] for p in q.color_attributes['C'].data], np.float32)
+    bpy.data.objects.remove(ob); return v, f, c
+
+
+P = Part()
+HS = 1.05  # a touch over life size, to sit well on the armoured shoulders
+skin, hair = flesh.head()
+v, f, c = skin
+v, f, c = thin(v, f, c, 0.065)
+P.add([V(*q) * HS for q in v.tolist()], f.tolist(), 'Skin', c.tolist())
+for hv, hf, shade, uv in hair:
+    P.add([V(*q) * HS for q in hv.tolist()], hf.tolist(), 'Hair', (shade[:, None] * flesh.HAIR[None]).tolist(), uv.tolist())
+for sx in (-1, 1):  # eyeballs: the iris and pupil are coloured into a fine disc facing forward
+    vs, fs, cs = [], [], []; N = 28
+    angs = [0.0, 0.10, 0.20, 0.24, 0.32, 0.42, 0.48, 0.53, 0.70, 1.0, 1.4, 1.9]
+    for th in angs:
+        for k in range(N):
+            ph = TAU * k / N; d = V(math.sin(th) * math.cos(ph), math.sin(th) * math.sin(ph), math.cos(th))
+            vs.append((V(sx * flesh.EYE[0], flesh.EYE[1], flesh.EYE[2]) + d * flesh.EYE_R) * HS)
+            ray = 0.8 + 0.4 * ((k * 7) % 5) / 5
+            cs.append((0.003, 0.003, 0.003) if th < 0.22 else tuple(q * ray for q in (0.085, 0.075, 0.050)) if th < 0.45 else (0.025, 0.022, 0.018) if th < 0.5 else (0.52 - 0.06 * th, 0.46 - 0.10 * th, 0.41 - 0.11 * th))
+    for i in range(len(angs) - 1):
+        for k in range(N):
+            k2 = (k + 1) % N; fs.append((i * N + k, (i + 1) * N + k, (i + 1) * N + k2, i * N + k2))
+    P.add(vs, fs, 'Eye', cs)
+finalize(P, 'HeadMesh', head)
+
+# ------------------------------------------------------------------ arms: quilted sleeves, lames, couters, vambraces, bare hands
+HAND = thin(*flesh.hand(), 0.06)
 for side_, (sx, sh, el, ha) in arms.items():
     out = sx * math.pi / 2  # the angle that faces away from the body
     P = Part()
-    shell(P, [(0.055, 0.045, 0.045, 0.045), (0.03, 0.069, 0.066, 0.066), (-0.02, 0.078, 0.075, 0.076), (-0.08, 0.077, 0.077, 0.074), (-0.15, 0.071, 0.074, 0.070),
-              (-0.22, 0.063, 0.064, 0.064), (-0.29, 0.056, 0.056, 0.058), (-0.32, 0.050, 0.050, 0.052)], 'Cloth', cols=32, n=18,
-          mod=lambda i, j, u, a: 1 + 0.10 * max(0.0, math.cos(a - out)) ** 2 * math.exp(-((u - 0.28) / 0.16) ** 2) + 0.035 * noise.noise(V(math.cos(a) * 1.5, u * 9 + sx, math.sin(a) * 1.5)))
     for k in range(4):  # lames down the outside of the arm, each tucked under the one above
         y = 0.004 - 0.034 * k; r = 0.097 - 0.0035 * k
         shell(P, [(y, r - 0.004, r - 0.002, r - 0.002), (y - 0.022, r, r + 0.002, r + 0.002), (y - 0.043, r + 0.0015, r + 0.0035, r + 0.0035), (y - 0.047, r + 0.0045, r + 0.0065, r + 0.0065)], 'Steel',
@@ -562,13 +635,12 @@ for side_, (sx, sh, el, ha) in arms.items():
             a = out + s2 * (1.22 - 0.1 * k); stud(P, V(math.sin(a) * (r + 0.004), y - 0.006, math.cos(a) * (r + 0.006)), V(math.sin(a), 0, math.cos(a)))
     pts, nrm = [], []
     for k in range(32):
-        a = TAU * k / 32; pts.append(V(math.sin(a) * 0.077, -0.155, math.cos(a) * 0.079)); nrm.append(V(math.sin(a), 0, math.cos(a)))
+        a = TAU * k / 32; pts.append(V(math.sin(a) * 0.080, -0.155, math.cos(a) * 0.081)); nrm.append(V(math.sin(a), 0, math.cos(a)))
     ribbon(P, pts, nrm, 0.02, 0.005, 'Leather', closed=True)  # the strap that holds them to the arm
     finalize(P, 'UpperArm' + side_, sh)
 
     P = Part()
-    ellipsoid(P, V(0, 0, 0), (0.0565, 0.06, 0.0575), 'Cloth', seg=22, rings=14)
-    shell(P, [(0.02, 0.056, 0.056, 0.056), (-0.06, 0.056, 0.056, 0.055), (-0.18, 0.047, 0.045, 0.046), (-0.27, 0.037, 0.037, 0.037)], 'Cloth', cols=22, n=8, tint=0.9)
+    ellipsoid(P, V(0, -0.235, 0), (0.0285, 0.045, 0.0285), 'Skin', seg=20, rings=12, tint=(0.39, 0.198, 0.124))  # the end of the forearm, which the hand turns on
     # vambrace: a fluted steel gutter, flared at both ends, closed by two straps on the inside
     vb = [(-0.046, 0.071, 0.070, 0.069), (-0.054, 0.066, 0.065, 0.064), (-0.10, 0.0655, 0.0645, 0.0635), (-0.17, 0.0585, 0.0565, 0.057), (-0.222, 0.052, 0.050, 0.051), (-0.232, 0.055, 0.053, 0.054)]
     shell(P, vb, 'Steel', cols=36, n=10, thick=0.004, a0=out - 2.75, a1=out + 2.75,
@@ -586,37 +658,13 @@ for side_, (sx, sh, el, ha) in arms.items():
     finalize(P, 'Forearm' + side_, el)
 
     P = Part()
-    # gauntlet: a flared steel cuff over the wrist, a plate on the back of the hand, lames along the fingers, leather inside
-    shell(P, [(0.088, 0.071, 0.069, 0.069), (0.08, 0.067, 0.065, 0.065), (0.045, 0.055, 0.055, 0.055), (0.015, 0.0465, 0.050, 0.050), (0.004, 0.0475, 0.052, 0.052)], 'Steel', cols=36, n=9, thick=0.004,
-          mod=lambda i, j, u, a: 1 + 0.045 * math.exp(-((a - out + (TAU if a - out > math.pi else 0)) / 0.11) ** 2) if abs(a - out) < 1 else 1.0, a0=out - math.pi, a1=out + math.pi)
-    for k in range(6):
-        a = TAU * k / 6 + out; stud(P, V(math.sin(a) * 0.0645, 0.071, math.cos(a) * 0.0625), V(math.sin(a), 0.3, math.cos(a)).normalized())
-    ellipsoid(P, V(0, -0.002, 0.0), (0.034, 0.05, 0.051), 'Leather', seg=20, rings=14, tint=0.95)  # palm
-    dome(P, V(sx * 0.008, -0.004, 0), (0.05, 0.033, 0.054), 'Steel', Matrix.Rotation(sx * -math.pi / 2, 3, 'Z'), th_max=1.25, seg=28, rings=7)  # back of the hand
-    gc = V(0, -0.012, 0)  # the grip runs along Z through here; the fingers wrap round it from the knuckles to the palm
-    for k, z in enumerate((-0.034, -0.0115, 0.0115, 0.034)):
-        R = 0.036 - abs(z) * 0.09
-        arc = [gc + V(sx * math.cos(t) * R * 0.98, math.sin(t) * R * 1.12 - 0.004, z) for t in (-0.35 - 2.55 * q / 9 for q in range(10))]
-        joint = lambda i, a: 1 + 0.10 * (i in (3, 6))
-        tube(P, arc, [(0.0125 - 0.00028 * i, 0.0118 - 0.00028 * i) for i in range(10)], 'Leather', n=12, up_hint=V(0, 0, 1), mod=joint, tint=1.0 + 0.04 * (k % 2))
-        for q in range(3):  # finger plates
-            t = -0.32 - 0.42 * q; d = V(sx * math.cos(t), math.sin(t) * 1.1, 0).normalized()
-            p = gc + V(sx * math.cos(t) * R * 0.98, math.sin(t) * R * 1.12 - 0.004, z) + d * 0.0045
-            M = Matrix((V(-d.y, d.x, 0), d, V(0, 0, 1))).transposed()
-            dome(P, p, (0.0095, 0.0105, 0.0118), 'Steel', M, th_max=1.4, seg=12, rings=4, thick=0)
-    th = [V(-sx * 0.004, 0.02, 0.04), V(-sx * 0.012, 0.004, 0.058), V(-sx * 0.022, -0.016, 0.058), V(-sx * 0.03, -0.036, 0.046), V(-sx * 0.03, -0.05, 0.03)]
-    tube(P, th, [(0.0175, 0.017), (0.0165, 0.016), (0.0145, 0.014), (0.013, 0.0125), (0.011, 0.0105)], 'Leather', n=14, up_hint=V(1, 0, 0), tip=V(-sx * 0.028, -0.057, 0.022), tint=1.05)  # thumb
+    flip = np.array([sx, 1, 1], np.float32); v, f, c = HAND
+    P.add([V(*q) for q in (v * flip).tolist()], (f if sx > 0 else f[:, ::-1]).tolist(), 'Skin', c.tolist())
     finalize(P, 'Hand' + side_ + 'Mesh', ha)
 
-# ------------------------------------------------------------------ legs: wool hose, poleyns, greaves, tall boots
+# ------------------------------------------------------------------ legs: poleyns, greaves, tall boots
 for side_, (sx, hp, kn) in legs.items():
     P = Part()
-    shell(P, [(0.06, 0.080, 0.080, 0.088), (0.0, 0.100, 0.100, 0.112), (-0.10, 0.098, 0.104, 0.104), (-0.20, 0.088, 0.098, 0.092), (-0.31, 0.073, 0.082, 0.077), (-0.40, 0.061, 0.066, 0.065), (-0.46, 0.054, 0.056, 0.058)], 'Hose',
-          cols=32, n=20, tint=0.95, mod=lambda i, j, u, a: 1 + 0.05 * noise.noise(V(math.cos(a) * 1.4 + sx * 3, u * 7, math.sin(a) * 1.4)))
-    finalize(P, 'Thigh' + side_, hp)
-
-    P = Part()
-    ellipsoid(P, V(0, 0, 0), (0.056, 0.062, 0.059), 'Hose', seg=22, rings=14, tint=0.8)
     # boots: a soft tall shaft shaped by the calf, folded over below the knee, creased at the ankle
     slouch = lambda i, j, u, a: 1 + 0.05 * math.sin(u * 46 + 1.4 * math.sin(a + sx)) * math.exp(-((u - 0.86) / 0.13) ** 2) + 0.03 * noise.noise(V(math.cos(a) * 2, u * 8 + sx, math.sin(a) * 2))
     shell(P, [(0.0, 0.055, 0.056, 0.058), (-0.05, 0.060, 0.059, 0.066), (-0.12, 0.066, 0.060, 0.080), (-0.18, 0.064, 0.057, 0.079), (-0.25, 0.056, 0.053, 0.066), (-0.32, 0.048, 0.050, 0.053), (-0.37, 0.047, 0.055, 0.051), (-0.41, 0.049, 0.062, 0.060), (-0.44, 0.050, 0.06, 0.063)], 'Boot',
@@ -651,6 +699,8 @@ for side_, (sx, hp, kn) in legs.items():
     ribbon(P, ank, [V(q.x, 0.012, q.z).normalized() for q in ank], 0.02, 0.005, 'Leather', closed=True, tint=0.95)  # ankle strap
     buckle(P, V(sx * 0.061, -0.375, 0.006), w=0.022, h=0.027, r=0.0028, out=V(sx, 0, 0), mat='Brass')
     finalize(P, 'Shin' + side_, kn)
+
+finalize(B, 'Body', root)
 
 # ------------------------------------------------------------------ sword (grip at origin, blade along +Z) and scabbard
 P = Part()
@@ -689,13 +739,23 @@ tube(P, [V(0, 0, 0.88), V(0, 0, 0.886), V(0, 0, 0.96), V(0, 0, 1.01)], [(0.033, 
 finalize(P, 'Scabbard', None)
 
 # ------------------------------------------------------------------ realism pass: baked AO + weathering into the vertex colours
+bpy.context.view_layer.update()
+REST = {n: bpy.data.objects[n].matrix_world.copy() for n in JOINTS}
+
+
 def bake_and_weather():
     rest = {}
     pose = {'ShoulderL': (0, 0, 0.42), 'ShoulderR': (0, 0, -0.42), 'HipL': (0, 0, 0.1), 'HipR': (0, 0, -0.1)}  # open the arms so the torso isn't shadowed by them
     for k, (x, y, z) in pose.items():
         ob = bpy.data.objects[k]; rest[k] = tuple(ob.rotation_euler); ob.rotation_euler = (x, -z, y)
-    for k in ('Sword', 'Scabbard'):
-        bpy.data.objects[k].location = (10, 0, 0)  # out of the way
+    for k, x in (('Sword', 10), ('Scabbard', 12)):
+        bpy.data.objects[k].location = (x, 0, 0)  # out of the way, and out of each other's shadow
+    # the body opens its arms the same way, vertex by vertex
+    bpy.context.view_layer.update()
+    body = bpy.data.objects['Body']; still = [v.co.copy() for v in body.data.vertices]
+    M = [bpy.data.objects[n].matrix_world @ REST[n].inverted() for n in JOINTS]
+    for v, d in zip(body.data.vertices, body.data.attributes['_SKIN'].data):
+        a, b, w = d.vector; v.co = (M[round(a)] @ v.co) * (1 - w) + (M[round(b)] @ v.co) * w
     world = bpy.data.worlds.new('BakeWorld'); scn.world = world
     world.light_settings.distance = 0.12
     scn.render.engine = 'CYCLES'; scn.cycles.device = 'CPU'; scn.cycles.samples = 48
@@ -708,6 +768,8 @@ def bake_and_weather():
         ob.select_set(True)
     bpy.context.view_layer.objects.active = OBJS[0]
     bpy.ops.object.bake(type='AO')
+    for v, co in zip(body.data.vertices, still):
+        v.co = co
     vals = [d.color[0] for ob in OBJS for d in ob.data.color_attributes['AO'].data]
     print('AO bake: min %.2f mean %.2f max %.2f' % (min(vals), sum(vals) / len(vals), max(vals)))
     bpy.context.view_layer.update()
@@ -723,8 +785,13 @@ def bake_and_weather():
             w = mw @ v.co  # blender space, Z up
             a = ao[i].color[0]
             occ = 0.32 + 0.68 * (max(0.0, min(1.0, a)) ** 0.85)
-            c = Vector(col[i].color[:3]) * occ
             mat = MAT_ORDER[vmat[i]]
+            if mat in ('Skin', 'Hair', 'Eye'):  # flesh stays clean, and light gets into its hollows
+                col[i].color = (*(Vector(col[i].color[:3]) * (0.45 + 0.55 * min(1.0, a * 1.25))), 1.0); continue
+            if mat in ('Steel', 'Brass'):
+                occ = 0.5 + 0.5 * occ  # the lames slide in under the cops, so what's hidden here may show in a swing
+                a = max(a, 0.35)
+            c = Vector(col[i].color[:3]) * occ
             cloth = mat in ('Cloth', 'Sash', 'Hose')
             c *= 1 + 0.13 * noise.noise(w * 9.0) + 0.06 * noise.noise(w * 40.0)  # grime and blotches
             if cloth:  # sweat, rain and old stains, in broad patches
@@ -751,11 +818,9 @@ tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in OBJS)
 print(f'HERO: {len(OBJS)} meshes, {tris} triangles')
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
-kw = dict(filepath=OUT, export_format='GLB', export_yup=True, export_apply=True, use_selection=False, export_cameras=False, export_lights=False)
-try:
-    bpy.ops.export_scene.gltf(**kw, export_vertex_color='ACTIVE')
-except TypeError:
-    bpy.ops.export_scene.gltf(**kw)
+kw = dict(filepath=OUT, export_format='GLB', export_yup=True, export_apply=True, use_selection=False, export_cameras=False, export_lights=False, export_attributes=True, export_all_vertex_colors=False)
+# by name: with 'ACTIVE' Blender 5.3 puts a plain white set first, and that is the one the game reads
+bpy.ops.export_scene.gltf(**kw, export_vertex_color='NAME', export_vertex_color_name='Col')
 print('EXPORTED', OUT, os.path.getsize(OUT), 'bytes')
 
 if PREVIEW:

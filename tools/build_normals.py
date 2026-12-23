@@ -38,6 +38,8 @@ MAPS = {
     'mail': (10, 'riveted medieval chain mail, 4-in-1 European weave: 10 round iron rings across and 10 down, thick rings '
                  'packed tightly and overlapping in rows that lean alternately left and right, with almost no gap, small '
                  'flattened rivet on each ring.'),
+    'skin': (100, 'weathered human facial skin at close range. Fine natural pores and a faint irregular criss-cross of tiny skin lines, a few slightly deeper pores. Very subtle relief, evenly spread, no wrinkles, no hairs, no features.'),
+    'hair': (100, 'thick human hair, combed perfectly straight from the top of the image to the bottom. Many fine parallel strands gathered into slightly wavy locks of different widths, with narrow deep gaps between the locks. All strands run vertically across the full height.'),
 }
 
 
