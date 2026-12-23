@@ -2589,78 +2589,69 @@ function buildFace(headBone, hairMat, skinMat) {
   head.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 }
 const skinLidMat = new THREE.MeshStandardMaterial({ color: 0xa47868, roughness: 0.7 });
-// The hero's normal maps (textures/hero-*.jpg, made by tools/build_normals.py). The model's texture coordinates count in
-// repeats, so the maps need no scaling here. One that fails to load is left out: that surface is just smoother.
-async function loadHeroNormals() {
+// The hero's textures: his colour, fine normals and metal (green = roughness, blue = metal), projected from his drawings by
+// tools/build_hero.py, and two tiling normal maps for his sword and scabbard (tools/build_normals.py). One that fails to
+// load is left out, and that surface is just plainer.
+async function loadHeroTextures() {
   const N = {}, loader = new THREE.TextureLoader();
-  await Promise.all(['quilt', 'wool', 'leather', 'boot', 'steel', 'mail', 'skin', 'hair'].map(async n => {
-    try { const t = await loader.loadAsync(`textures/hero-${n}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; N[n] = t; }
-    catch (e) { console.warn(`hero-${n}.jpg failed to load`, e); }
+  await Promise.all(['color', 'normal', 'metal', 'leather', 'steel'].map(async n => {
+    try {
+      const t = await loader.loadAsync(`textures/hero-${n}.jpg`); t.anisotropy = 8; N[n] = t;
+      if (n === 'leather' || n === 'steel') t.wrapS = t.wrapT = THREE.RepeatWrapping; else t.flipY = false; // glTF's way up
+      if (n === 'color') t.colorSpace = THREE.SRGBColorSpace;
+    } catch (e) { console.warn(`hero-${n}.jpg failed to load`, e); }
   }));
   return N;
 }
-// The hero's body under the armour (Body in the model) is one piece that bends at the joints. Each vertex follows two of
-// them, listed here as in tools/build_hero.py: _SKIN = (first, second, share of the second). The armour stays rigid.
-const BODY_JOINTS = ['Hips', 'Spine', 'ShoulderL', 'ElbowL', 'ShoulderR', 'ElbowR', 'HipL', 'KneeL', 'HipR', 'KneeR'];
+// The hero's body is one piece that bends at the joints. Each vertex follows up to three of them, numbered as in
+// tools/build_hero.py (_JOINT, _WEIGHT). It was drawn with the arms held out: `bind` says how far each joint is turned then.
+const BODY_JOINTS = ['Hips', 'Spine', 'Neck', 'ShoulderL', 'ElbowL', 'HandL', 'ShoulderR', 'ElbowR', 'HandR', 'HipL', 'KneeL', 'HipR', 'KneeR'];
 function bendBody(model, f) {
+  const bones = BODY_JOINTS.map(f), parts = [];
+  f('Body').traverse(o => { if (o.isMesh) parts.push(o); });
+  for (const b of bones) b.rotation.z = b.userData.bind || 0;
   model.updateMatrixWorld(true);
-  const bones = BODY_JOINTS.map(f), skeleton = new THREE.Skeleton(bones, bones.map(b => b.matrixWorld.clone().invert()));
-  const parts = []; f('Body')?.traverse(o => { if (o.isMesh) parts.push(o); });
+  const skeleton = new THREE.Skeleton(bones, bones.map(b => b.matrixWorld.clone().invert()));
   for (const o of parts) {
-    const s = o.geometry.attributes._skin, n = s.count, idx = new Uint8Array(n * 4), w = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) { idx[i * 4] = Math.round(s.getX(i)); idx[i * 4 + 1] = Math.round(s.getY(i)); w[i * 4 + 1] = s.getZ(i); w[i * 4] = 1 - w[i * 4 + 1]; }
-    const g = o.geometry.clone(); g.deleteAttribute('_skin');
+    const { _joint: J, _weight: W } = o.geometry.attributes, n = J.count, idx = new Uint8Array(n * 4), w = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { idx[i * 4 + k] = Math.round(J.getComponent(i, k)); w[i * 4 + k] = W.getComponent(i, k); }
+    const g = o.geometry.clone(); g.deleteAttribute('_joint'); g.deleteAttribute('_weight');
     g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(idx, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
     const m = new THREE.SkinnedMesh(g, o.material); m.name = o.name + 'Skinned'; m.castShadow = m.receiveShadow = true;
     m.frustumCulled = false; // its bounds are those of the rest pose
-    o.updateWorldMatrix(true, false); model.add(m); m.bind(skeleton, o.matrixWorld); o.removeFromParent();
+    model.add(m); m.bind(skeleton, o.matrixWorld); o.removeFromParent();
   }
+  for (const b of bones) b.rotation.z = 0;
+  model.updateMatrixWorld(true);
 }
 // Blender-built hero (tools/build_hero.py -> models/hero.glb); swapped in place of the primitive hero at load.
-function buildHeroGLB(tpl, normals = {}) {
+function buildHeroGLB(tpl, tex = {}) {
   const vc = { vertexColors: true };
-  const N = (name, k) => normals[name] ? { normalMap: normals[name], normalScale: new THREE.Vector2(k, k) } : {};
+  const N = (name, k) => tex[name] ? { normalMap: tex[name], normalScale: new THREE.Vector2(k, k) } : {};
   const M = {
-    // worn, matte finishes: undyed linen, madder-red wool, dry leather, dull hammered steel; only the blade keeps an
-    // edge of shine. On leather the normal map carries the grain, and the projected detail only mottles the colour.
+    // glTF's texture coordinates run downward, so the normal map's green is turned round
+    body: std(0xffffff, 1, tex.metal ? 0.8 : 0, { ...vc, map: tex.color || null, roughnessMap: tex.metal || null, metalnessMap: tex.metal || null, envMapIntensity: 0.55,
+      ...(tex.normal ? { normalMap: tex.normal, normalScale: new THREE.Vector2(1, -1) } : {}) }),
     leather: triplanarDetail(std(0x3f2718, 0.8, 0, { ...vc, ...N('leather', 1.5) }), leatherTex, 3.2, 0.3, 0.5, 0.3),
-    brig: triplanarDetail(std(0x35231a, 0.72, 0, { ...vc, ...N('leather', 1.3) }), leatherTex, 2.4, 0.3, 0.55, 0.3),
-    boot: triplanarDetail(std(0x2f2015, 0.76, 0, { ...vc, ...N('boot', 1.4) }), leatherTex, 2.8, 0.2, 0.45, 0.3),
-    cloth: std(0x5b523f, 0.96, 0, { ...vc, ...N('quilt', 1.1) }),
-    hose: std(0x33342c, 0.97, 0, { ...vc, ...N('wool', 0.8) }),
-    sash: std(0x4f1711, 0.95, 0, { ...vc, ...N('wool', 0.9) }),
-    // No clearcoat: worn steel has no lacquer over it, and a clear layer is what made the armour read as plastic.
-    // The roughness texture breaks the reflections up instead (scratches and burnish glint, smudges stay dull).
-    steel: std(0x868b92, 0.88, 0.8, { ...vc, ...N('steel', 1.3), roughnessMap: metalRough, envMapIntensity: 0.55 }),
     iron: std(0x46474a, 1.35, 0.7, { ...vc, ...N('steel', 1), roughnessMap: metalRough, envMapIntensity: 0.4 }),
     brass: std(0x6b5230, 1.15, 0.8, { ...vc, roughnessMap: metalRough, envMapIntensity: 0.4 }),
-    mail: std(0x6a6d72, 1.1, 0.75, { ...vc, ...N('mail', 1.5), roughnessMap: metalRough, envMapIntensity: 0.45 }),
     metal: std(0xb8c0c8, 0.6, 1.0, { ...vc, roughnessMap: metalRough, emissive: 0x000000, envMapIntensity: 0.75 }),
-    // flesh carries its whole colour in the vertices
-    skin: phys(0xffffff, 0.66, 0, { ...vc, ...N('skin', 0.8), sheen: 0.12, sheenColor: 0xffc8b0, sheenRoughness: 0.6, specularIntensity: 0.45, envMapIntensity: 0.45 }),
-    hair: std(0xffffff, 0.62, 0, { ...vc, ...N('hair', 1.2), side: THREE.DoubleSide, envMapIntensity: 0.4 }),
-    eye: std(0xffffff, 0.12, 0, { ...vc, envMapIntensity: 0.6 }),
   };
   const model = tpl.clone(true);
-  model.traverse(o => { if (o.isMesh) { o.material = M[(o.material.name || '').toLowerCase()] || M.cloth; o.castShadow = true; o.receiveShadow = true; } });
+  model.traverse(o => { if (o.isMesh) { o.material = M[(o.material.name || '').toLowerCase()] || M.leather; o.castShadow = true; o.receiveShadow = true; } });
   const f = n => model.getObjectByName(n);
   const root = new THREE.Group(); root.rotation.order = 'YXZ'; root.add(model);
   const j = { hips: f('Hips'), spine: f('Spine'), neck: f('Neck'), lSh: f('ShoulderL'), lEl: f('ElbowL'), lHa: f('HandL'),
     rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'), lHip: f('HipL'), lKn: f('KneeL'), rHip: f('HipR'), rKn: f('KneeR') };
   bendBody(model, f);
-  if (!f('HeadMesh') && f('Head')) { // a model without its own head gets the one sculpted in code
-    const faceHair = triplanarDetail(std(0xffffff, 0.86, 0, { vertexColors: true }), hairTex, 6.0, 0.9, 0.38, 0.3);
-    const faceSkin = phys(0xffffff, 0.72, 0, { vertexColors: true, sheen: 0.12, sheenColor: 0xffc8b0, sheenRoughness: 0.6, specularIntensity: 0.45, envMapIntensity: 0.45 });
-    buildFace(f('Head'), faceHair, faceSkin);
-  }
   const sword = f('Sword'), scab = f('Scabbard');
   sword.removeFromParent(); scab.removeFromParent();
   const mk = z => { const o = new THREE.Object3D(); o.position.z = z; sword.add(o); return o; };
   const swordTip = mk(1.05), swordBase = mk(0.2), swordMid = mk(0.6);
-  const sheath = new THREE.Group(); sheath.position.set(0.22, 0.02, -0.04); sheath.rotation.set(2.45, 0, -0.12); j.hips.add(sheath);
+  const sheath = new THREE.Group(); sheath.position.set(0.195, 0.02, -0.03); sheath.rotation.set(2.45, 0, -0.12); j.hips.add(sheath);
   scab.position.set(0, 0, 0); scab.rotation.set(0, 0, 0); sheath.add(scab); sheath.add(sword);
   sword.position.set(0, 0, 0); sword.rotation.set(0, 0, 0);
-  return { root, j, sword, swordTip, swordBase, swordMid, sheath, bladeMat: M.metal, grip: -0.014 }; // grip: how far under the hand joint the fist closes
+  return { root, j, sword, swordTip, swordBase, swordMid, sheath, bladeMat: M.metal, grip: new V3(...j.rHa.userData.grip) }; // where the fist closes round the sword
 }
 scene.add(hero.root);
 hero.root.userData.occluder = true; // throws light shafts
@@ -2675,7 +2666,7 @@ function applyHero(p, k, dt) {
 function setSwordInHand(inHand) {
   const parent = inHand ? hero.j.rHa : hero.sheath;
   parent.add(hero.sword);
-  hero.sword.position.set(0, inHand && hero.grip ? hero.grip : 0, 0); hero.sword.rotation.set(0, 0, 0);
+  hero.sword.position.set(0, 0, 0); if (inHand && hero.grip) hero.sword.position.copy(hero.grip); hero.sword.rotation.set(0, 0, 0);
 }
 
 const P = {
@@ -4406,8 +4397,8 @@ async function preload() {
   await step('RAISING THE TOWN…', 15, () => { buildTown(); Math.random = realRandom; }); // the world is built: back to real randomness
   await step('CARVING THE THORNBEAK…', 25, async () => {
     try {
-      const [h, normals] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroNormals()]);
-      scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, normals)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
+      const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
+      scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, tex)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
     } catch (e) { console.warn('hero.glb failed to load, using primitive hero', e); }
     try { beastTemplate = (await new GLTFLoader().loadAsync('models/thornbeak.glb')).scene; }
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }

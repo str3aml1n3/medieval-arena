@@ -28,7 +28,7 @@ settings, so these are entered by hand; butler (the `Publish to itch.io` workflo
 | Pricing | No payments (or "$0 or donate") |
 | Genre | Action |
 | Tags | 3D, fighting, medieval, swords, third-person, singleplayer, boss-battle, fantasy, atmospheric, procedural-generation |
-| AI generation disclosure | Answer to match how the game was made (the code and models were written with AI assistance, and the hero's normal maps were painted by an AI image model) |
+| AI generation disclosure | Answer to match how the game was made (the code and models were written with AI assistance, and the hero was drawn by an AI image model, with his model and textures made from those drawings) |
 | Inputs | Keyboard, Mouse, Touchscreen |
 | Accessibility | Configurable controls: yes (Classic / Gothic schemes). Adjustable brightness / volume: yes |
 | Community | Comments |

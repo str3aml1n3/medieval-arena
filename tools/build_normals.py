@@ -1,4 +1,4 @@
-"""Makes the hero's normal maps (textures/hero-*.jpg) with Google's Nano Banana image model.
+"""Makes the tiling normal maps of the hero's sword and scabbard (textures/hero-leather.jpg, hero-steel.jpg) with Google's Nano Banana image model.
 
 Run:  NANOBANANA_KEY=... python3 tools/build_normals.py [name ...] [--raw DIR] [--keep]
 Needs Pillow and numpy. --raw keeps the model's untouched pictures in DIR; --keep reuses the ones already there
@@ -24,22 +24,10 @@ STYLE = ('Tangent-space normal map texture for a game, OpenGL convention (Y+ / g
          'no colour, no text, no border, no vignette. Subject: ')
 # name: (width of the cross-fade in source pixels, prompt). Regular patterns get a narrow one, so nothing doubles up.
 MAPS = {
-    'quilt': (16, 'medieval gambeson quilting. A regular grid of puffy padded diamonds, 4 diamonds across and 4 down, each '
-                  'swelling softly, separated by deep narrow stitched seams with small even thread stitches and little '
-                  'puckers radiating from the seams. A very fine linen weave over everything.'),
-    'wool': (24, 'thick coarse hand-woven wool cloth, a clear 2/2 twill weave of chunky yarns, about 48 yarns across the '
-                 'image, slightly irregular and fulled, with a few loose fibres.'),
     'leather': (100, 'old vegetable-tanned leather. Fine irregular pebbled grain, several long shallow creases, a few '
                      'scratches and small nicks. Moderate relief, evenly spread, no single big feature.'),
-    'boot': (100, 'heavily worn boot leather. Dense soft flex wrinkles running mostly horizontally, fine cracked grain '
-                  'between them, some scuffs. Evenly spread, no single big feature.'),
     'steel': (100, 'hand-forged medieval plate armour steel. Broad very shallow overlapping hammer planishing marks, plus '
                    'sparse thin scratches in random directions, a few small dings and pits. Subtle relief, mostly flat.'),
-    'mail': (10, 'riveted medieval chain mail, 4-in-1 European weave: 10 round iron rings across and 10 down, thick rings '
-                 'packed tightly and overlapping in rows that lean alternately left and right, with almost no gap, small '
-                 'flattened rivet on each ring.'),
-    'skin': (100, 'weathered human facial skin at close range. Fine natural pores and a faint irregular criss-cross of tiny skin lines, a few slightly deeper pores. Very subtle relief, evenly spread, no wrinkles, no hairs, no features.'),
-    'hair': (100, 'thick human hair, combed perfectly straight from the top of the image to the bottom. Many fine parallel strands gathered into slightly wavy locks of different widths, with narrow deep gaps between the locks. All strands run vertically across the full height.'),
 }
 
 

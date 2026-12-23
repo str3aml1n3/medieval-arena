@@ -1,7 +1,7 @@
 # Game architecture
 
 Everything runs from one ES module, `game.js`, on three.js 0.160 (loaded from unpkg through the import map in
-`index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb` and the hero's normal maps (`textures/hero-*.jpg`),
+`index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb` and the hero's textures (`textures/hero-*.jpg`),
 plus the music samples streamed from midi-js-soundfonts. Everything else (geometry, textures, sounds) is generated at
 runtime. If a model fails to load, the game falls back to its primitive version.
 
@@ -65,10 +65,10 @@ names). Animation is procedural:
 - **Worn UI:** `uiSkins()` draws a grain texture, a quieter backdrop grain and two wear masks (chips, pits, scratches) and hands them to CSS as variables. Big lettering is a rubbed gold gradient clipped to the text and eroded by the wear mask; buttons, touch buttons and panels get the grain and a lighter wear.
 - **Wet ground:** `wetGround()` patches the ground materials. A world-space noise mask decides which hollows go dark and glossy first as the rain soaks in (`groundWet`), and `rebakeEnv()` re-captures the sky reflection whenever the cloud cover changes by 0.2, so wet ground reflects a grey sky, not a blue one.
 - **Build stamp:** `version.js` (build number and UTC date) is shown on the loading, title and pause screens. `tools/bump_version.py` bumps it.
-- **Hero head and hands:** part of the model, sculpted by tools/hero_flesh.py as a distance field, with the skin, hair and eye colours in the vertices. `buildFace`, the earlier head sculpted in code, now serves only a model without a `HeadMesh`.
-- **Hero body** (`bendBody`): the `Body` mesh becomes skinned meshes on the same joints the poses drive. Each vertex follows two joints (`_SKIN`, `BODY_JOINTS`). The armour stays rigid on its joints.
+- **Hero shape:** head, body and hands are one mesh, measured by tools/hero_maps.py from normal and depth maps of him (art/hero). `buildFace`, an earlier head sculpted in code, is kept but nothing calls it now.
+- **Hero body** (`bendBody`): the `Body` mesh becomes a skinned mesh on the same joints the poses drive. Each vertex follows up to three joints (`_JOINT`, `_WEIGHT`, numbered as `BODY_JOINTS`). He was drawn with his arms held out, so the shoulders and elbows carry `bind`, their turn in that pose. `grip` on a hand is where the fist holds the sword.
 - **Thornbeak surfaces:** the feathers (plume, rust and belly) carry a feather texture of overlapping vanes, each with a shaft and barbs. The beak, thorns and talons carry layered keratin with growth streaks, and the legs pebbled, scaly skin. All of it uses `triplanarDetail`. The lock-on highlight is a rim light (`rimHighlight`): a warm glow at the silhouette edges only, so the plumage keeps its colour and texture. The hit flash stays a brief emissive flash.
-- **Hero detail:** the model's texture coordinates wrap round each part and count in texture repeats (`REPEAT` in tools/build_hero.py), so the tiling normal maps in `textures/` (`loadHeroNormals`) go on without scaling. A map that fails to load is skipped. Leather and boots also get `triplanarDetail`, a procedural texture projected from three sides, to mottle their colour. 
+- **Hero textures** (`loadHeroTextures`): colour, normal and metal (green = roughness, blue = metal), 2048² each, laid out by tools/build_hero.py. The sword and scabbard use two tiling normal maps instead. A texture that fails to load is skipped.
 - **Mountains:** one ring of terrain pushed up by ridged noise, with vertex colours for the forested foothills, the rock and the snow.
 - **Reflections:** materials avoid the plastic look. There's no clearcoat on the armour, leather or boots; the stone and roof sheen is neutral and weaker; and the sky reflection on dull surfaces is turned down. A patch to `lights_fragment_end` adds approximate specular occlusion: the sky reflection on non-metals fades with the direct light reaching the point, down to a third in full shadow.
 - **Grass:** each tuft is a clump of 11 curved, tapering blades with vertex colours, swaying in the wind in the vertex shader (`grassWind`). The tufts skip the depth pre-pass, which would draw them without the sway. Short tufts also grow in the arena's green patches.
