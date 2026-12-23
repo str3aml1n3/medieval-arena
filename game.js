@@ -2610,11 +2610,13 @@ function buildHeroGLB(tpl) {
   // away from the chest and leaves a gap. A padded shoulder mass sits on the torso at each shoulder pivot (a ball joint:
   // whatever the arm's angle, the arm's root stays buried in it), with a slope of quilting up to the neck. Vertex
   // colours darken the armpit side, like the model's baked occlusion.
+  // the same colour layout (RGB or RGBA) as the model's own cloth: with a different one, the shared cloth material
+  // switches shaders back and forth between the parts every frame. Read from the model, as exports differ.
+  let clothItem = 4; model.traverse(o => { if (o.isMesh && o.material === M.cloth && o.geometry.attributes.color) clothItem = o.geometry.attributes.color.itemSize; });
   const shade = (geo, k0, k1) => {
-    const p = geo.attributes.position, c = new Float32Array(p.count * 4);
-    for (let i = 0; i < p.count; i++) { const v = lerp(k0, k1, clamp(p.getY(i) / 0.09 * 0.5 + 0.5, 0, 1)); c[i * 4] = c[i * 4 + 1] = c[i * 4 + 2] = v; c[i * 4 + 3] = 1; }
-    // RGBA, like the model's own cloth: with RGB here, the shared cloth material would switch shaders on every part
-    geo.setAttribute('color', new THREE.BufferAttribute(c, 4)); return geo;
+    const p = geo.attributes.position, n = clothItem, c = new Float32Array(p.count * n);
+    for (let i = 0; i < p.count; i++) { const v = lerp(k0, k1, clamp(p.getY(i) / 0.09 * 0.5 + 0.5, 0, 1)); c[i * n] = c[i * n + 1] = c[i * n + 2] = v; if (n === 4) c[i * n + 3] = 1; }
+    geo.setAttribute('color', new THREE.BufferAttribute(c, n)); return geo;
   };
   model.updateMatrixWorld(true);
   for (const [sh, s] of [[j.lSh, 1], [j.rSh, -1]]) {
