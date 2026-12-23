@@ -3589,8 +3589,11 @@ $('optRes').onchange = e => { settings.res = e.target.value === 'auto' ? 'auto' 
 $('optPerf').onchange = e => { settings.perf = e.target.checked; perfEl.style.display = settings.perf ? 'block' : 'none'; saveSettings(); };
 // losing pointer lock (the browser eats the first Esc press) or the window losing focus pauses the game
 document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement) pointerLockWorks = true;
   if (!document.pointerLockElement && performance.now() - resumeGuard > 300) pauseGame();
 });
+// a refused lock (e.g. right after Esc, or an embed without the permission): clicks go back to striking
+document.addEventListener('pointerlockerror', () => { pointerLockWorks = false; });
 addEventListener('blur', () => pauseGame());
 // a hidden tab goes silent (medieval-sim does the same), so two open tabs never play over each other
 document.addEventListener('visibilitychange', () => {
@@ -3598,7 +3601,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ============================================================ input
-const keys = {}; const pressed = new Set(); let mouseR = false;
+const keys = {}; const pressed = new Set(); let mouseR = false, pointerLockWorks = false;
 // Two desktop control schemes (pause menu → Controls):
 // - classic (default): click LMB or J to strike (hold A / D while striking for a side cut, click again as the blade
 //   glints to chain), hold RMB or K to parry, Q / E strafe, Space jumps (locked on: steps back);
@@ -3670,7 +3673,12 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseR =
 addEventListener('mousedown', e => {
   if (game.state === 'title' || paused) return;
   if (!document.pointerLockElement && e.target.closest?.('button, input, select, a, label, .panel, #touch .tb')) return; // menu and touch buttons
-  if (document.pointerLockElement !== renderer.domElement) lockPointer();
+  if (document.pointerLockElement !== renderer.domElement) {
+    lockPointer();
+    // The click that takes the mouse back (after Esc, alt-tab, a click outside the game) only does that: it used to
+    // swing the sword too. Only where pointer lock is known to work, so a page that can't lock still fights on clicks.
+    if (pointerLockWorks) { e.preventDefault(); return; }
+  }
   if (e.button === 0) { if (gothic()) { actionPress(); mouseL = true; } else pressed.add('Attack'); } // classic: a click strikes
   if (e.button === 2) { mouseR = true; if (gothic()) spaceDown(!!keys.Space); } // classic: held, it parries
   if (e.button === 1) { lockOn = !lockOn; saveSettings(); e.preventDefault(); }
