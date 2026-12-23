@@ -47,6 +47,8 @@
   #pctl.open { display:block; }
   #pctl .keys { margin:0; }
   #stance { position:absolute; left:calc(env(safe-area-inset-left) + 24px); bottom:calc(env(safe-area-inset-bottom) + 64px); font-size:11px; letter-spacing:.2em; color:rgba(234,223,200,.7); text-shadow:0 1px 2px #000; }
+  /* a beast winding up an attack off-screen: a red chevron at the screen edge, pointing at it */
+  .threat { position:absolute; left:0; top:0; width:22px; height:22px; border-right:4px solid #e2402c; border-bottom:4px solid #e2402c; opacity:0; filter:drop-shadow(0 0 2px #000) drop-shadow(0 0 8px rgba(230,60,40,.8)); will-change:transform; pointer-events:none; }
   #lockmark { position:absolute; left:0; top:0; width:12px; height:12px; border-right:2px solid #f0d08a; border-bottom:2px solid #f0d08a; opacity:0; transition:opacity .15s; filter:drop-shadow(0 0 2px #000) drop-shadow(0 0 6px rgba(240,180,90,.6)); will-change:transform; }
   #vignette { position:fixed; inset:0; pointer-events:none; background:radial-gradient(ellipse at center, transparent 45%, rgba(160,0,0,.7)); opacity:0; }
   #pops { position:fixed; inset:0; pointer-events:none; overflow:hidden; }
@@ -214,6 +216,7 @@
   <div id="stance">UNARMED</div>
   <div id="ebox"><div class="bar" id="ebar"><div class="ghost"></div><div class="fill"></div></div><div id="ename">THORNBEAK</div></div>
   <div id="lockmark"></div>
+  <div class="threat"></div><div class="threat"></div><div class="threat"></div>
   <div id="round"></div>
   <div id="combo"><div class="n"></div><div class="t"></div></div>
   <div id="msg"></div>
