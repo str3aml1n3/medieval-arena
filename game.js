@@ -3232,10 +3232,12 @@ function updatePlayer(dt) {
         // a strike right after the last one finished still chains (a forgiving late window)
         const late = P.chainGrace > 0 && P.lastStep < COMBO.length - 1;
         if (P.st >= 6) { startAttack(late ? P.lastStep + 1 : 0, bl, br, target, bf); if (late) popText(hero.swordTip.getWorldPosition(new V3()), 'GOOD', 'timing'); break; }
+        if (wantAttack) winded(); // too tired to swing: say so, rather than eat the input
       }
       // Space: locked on, a step back (with a moment of invulnerability); otherwise a jump
       if (wantDodge && target && P.st >= 18) { startDodge(); break; }
       if (wantDodge && !target && P.jy <= 0 && (!P.drawn || P.st >= 8)) { startJump(fw); break; }
+      if (wantDodge && (target || (P.jy <= 0 && P.drawn))) winded();
       P.state = wantBlock && P.drawn ? 'block' : 'idle';
       let turn = 0, f = 0, s = 0;
       if (js.active) { // analog: how far the stick is pushed sets the speed
@@ -4043,7 +4045,11 @@ const putText = (el, s) => { if (el.__text !== s) { el.__text = s; el.textConten
 const putStyle = (el, k, v) => { const c = el.__css || (el.__css = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } };
 const setBar = (el, v) => putStyle(el, 'clipPath', `inset(0 ${(100 - clamp(v, 0, 1) * 100).toFixed(1)}% 0 0)`);
 const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge']); let threatEls = null;
+// an action refused for want of stamina: the stamina bar flashes red and shakes, once per press
+let windedT = 0;
+function winded() { windedT = 0.45; }
 function updateHUD(dt) {
+  windedT = Math.max(0, windedT - dt); H('pst').classList.toggle('winded', windedT > 0);
   P.ghostHp = damp(P.ghostHp, P.hp, 3, dt);
   setBar(H('php', '.fill'), P.hp / P.maxHp);
   setBar(H('php', '.ghost'), P.ghostHp / P.maxHp);
