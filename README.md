@@ -71,7 +71,7 @@ In both:
 | M | mute all |
 | Esc | pause menu (controls, volume, look sensitivity, brightness, weather, lock-on, restart) |
 
-**With a gamepad** (Xbox, PlayStation, Switch Pro and most others; just press a button): the left stick moves (click it to run), the right stick looks, and locked on, a push of it to the side switches beast (so does the d-pad). X, RB or RT strikes (with the left stick to the side: a side cut), hold LB or LT to parry, A or B jumps or steps back, Y draws or sheathes the sword, R3 or View toggles lock-on, and Start pauses. On the title and game-over screens A starts; in the pause menu B resumes. Hits and parries rumble the pad.
+**With a gamepad** (Xbox, PlayStation, Switch Pro and most others; just press a button): the left stick moves (click it to run), the right stick looks, and locked on, a push of it to the side switches beast (so does the d-pad). X, RB or RT strikes (with the left stick to the side: a side cut), hold LB or LT to parry, A or B jumps or steps back, Y draws or sheathes the sword, R3 or View toggles lock-on, d-pad up / down zooms the camera, and Start pauses. On the title and game-over screens A starts; in the pause menu B resumes. Hits and parries rumble the pad.
 
 **On a phone held upright**, the controls are simplified for thumbs: a joystick in the lower-left corner moves you, and the rest of the screen is for fighting. Tap to strike (tap again as the blade glints to chain), touch and hold to guard, swipe left or right for a side cut, and swipe down to step back or get up. The sword draws itself, lock-on is always on, and ⇄ switches beast.
 
