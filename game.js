@@ -3704,11 +3704,11 @@ addEventListener('wheel', e => { camDist = clamp(camDist + Math.sign(e.deltaY) *
 // Left stick moves (click it to run until you let go), right stick looks; locked on, a flick of it switches beast, like
 // a mouse flick. X / RB / RT strike (with the left stick pushed sideways: a side cut), LB / LT held parry, A / B jump
 // (locked on: step back) and get up, Y draws or sheathes, R3 or View/Select toggles lock-on, the d-pad's left / right
-// switch beast, Start / Menu pauses. On the title and game-over screens A starts; in the pause menu B or Start resumes.
+// switch beast and up / down zoom the camera, Start / Menu pauses. On the title and game-over screens A starts; in the pause menu B or Start resumes.
 // Hits and parries rumble the pad where the browser can.
 const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: false, sprint: false };
 (function gamepadInput() {
-  const BT = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, LEFT: 14, RIGHT: 15 };
+  const BT = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
   const DZ = 0.18, prev = [];
   let flickArmed = true, lastShake = 0;
   // radial dead zone, rescaled so the stick still reaches full speed
@@ -3749,6 +3749,8 @@ const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: fa
       if (hit(BT.A) || hit(BT.B)) pressed.add('Space');
       if (hit(BT.Y)) pressed.add('Draw');
       if (hit(BT.R3) || hit(BT.VIEW)) { lockOn = !lockOn; saveSettings(); }
+      if (hit(BT.UP)) camDist = clamp(camDist - 0.6, 2.8, 9); // d-pad up / down: camera in / out, like the mouse wheel
+      if (hit(BT.DOWN)) camDist = clamp(camDist + 0.6, 2.8, 9);
       if (currentTarget()) {
         if (hit(BT.LEFT)) switchTarget(-1);
         if (hit(BT.RIGHT)) switchTarget(1);
