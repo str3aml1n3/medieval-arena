@@ -2171,6 +2171,12 @@ const SFX = {
   draw() { nz({ dur: 0.45, f0: 2400, f1: 7200, q: 4, gain: 0.17 }); tn({ dur: 0.7, f0: 3100, f1: 3050, gain: 0.035, delay: 0.32 }); },
   sheath() { nz({ dur: 0.35, f0: 6500, f1: 1900, q: 4, gain: 0.15 }); tn({ dur: 0.09, f0: 300, f1: 180, gain: 0.22, delay: 0.33 }); },
   thud() { tn({ dur: 0.45, f0: 85, f1: 28, gain: 0.9 }); nz({ dur: 0.35, type: 'lowpass', f0: 500, f1: 70, gain: 0.55 }); },
+  // too winded to act: a short, breathy "hhuh" (mostly air, a little voice), quiet next to the hurt grunts
+  winded() {
+    const p = rand(0.92, 1.08);
+    voice({ dur: 0.42, pitch: [112 * p, 120 * p, 104 * p, 92 * p], amp: [0, 0.35, 0.25, 0.08, 0], vowels: ['uh', 'uh', 'u'],
+      creak: [0.2, 0.1, 0.4, 0.7], breath: [0.9, 0.8, 0.7, 0.5, 0.2], effort: 0.3, gain: 0.3 });
+  },
   dodge() { nz({ dur: 0.26, type: 'lowpass', f0: 900, f1: 180, gain: 0.25 }); },
   gong() { [98, 196.5, 247, 392.7, 523].forEach((f, i) => tn({ dur: 3.2 - i * 0.4, f0: f, f1: f * 0.995, gain: 0.22 / (i + 1), attack: 0.01 })); nz({ dur: 0.3, type: 'lowpass', f0: 600, f1: 100, gain: 0.3 }); },
   // the barrier crackling somewhere far overhead, then a low rumble rolling across the town
@@ -4047,7 +4053,7 @@ const setBar = (el, v) => putStyle(el, 'clipPath', `inset(0 ${(100 - clamp(v, 0,
 const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge']); let threatEls = null;
 // an action refused for want of stamina: the stamina bar flashes red and shakes, once per press
 let windedT = 0;
-function winded() { windedT = 0.45; }
+function winded() { if (windedT < 0.2) SFX.winded(); windedT = 0.45; } // the breath at most once per flash
 function updateHUD(dt) {
   windedT = Math.max(0, windedT - dt); H('pst').classList.toggle('winded', windedT > 0);
   P.ghostHp = damp(P.ghostHp, P.hp, 3, dt);
