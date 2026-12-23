@@ -80,6 +80,7 @@
   .panel { text-align:center; max-width:560px; padding:28px 32px; }
   .panel h1 { font-size:56px; margin:0 0 4px; letter-spacing:.14em; color:#f0d7a4; text-shadow:0 4px 16px #000, 0 0 40px rgba(210,100,40,.35); }
   .panel .tag { font-size:14px; letter-spacing:.35em; color:var(--gold); margin-bottom:26px; }
+  .panel .best { font-size:12px; letter-spacing:.3em; color:rgba(240,208,138,.7); margin:-16px 0 22px; } .panel .best:empty { display:none; }
   .panel .tag .newbest { color:#fff2c0; text-shadow:0 0 10px rgba(255,210,120,.8); }
   .panel p { font-family:Georgia,serif; font-size:15px; line-height:1.6; color:rgba(234,223,200,.85); }
   .panel button { font-family:'Cinzel',serif; font-size:18px; letter-spacing:.25em; padding:12px 34px; margin-top:18px; color:#1a0f08; background:linear-gradient(#e7c57f,#a97c35); border:1px solid #f5dca6; cursor:pointer; box-shadow:0 6px 20px rgba(0,0,0,.6); }
@@ -143,7 +144,7 @@
   @media (max-height:520px) {
     .panel { padding:12px 20px; max-height:100vh; overflow:auto; box-sizing:border-box; }
     .panel h1 { font-size:34px; }
-    .panel .tag { margin-bottom:10px; font-size:12px; }
+    .panel .tag { margin-bottom:10px; font-size:12px; } .panel .best { margin:-4px 0 10px; font-size:10px; }
     .panel p { font-size:13px; line-height:1.45; margin:6px 0; }
     .panel button { font-size:15px; padding:9px 26px; margin-top:10px; }
     .keys { font-size:12.5px; margin-top:8px; gap:2px 14px; }
@@ -359,6 +360,7 @@
   <div class="panel" id="panel">
     <div class="logo"><img class="emblem" src="icon-512.png" alt=""><h1>MEDIEVAL ARENA</h1><div class="rule"><i></i></div></div>
     <div class="tag">ONE BLADE · ONE BEAST · NO RETREAT</div>
+    <div id="titleBest" class="best"></div>
     <p>A Thornbeak has been driven into the stockade. Draw your sword and learn its rhythm: strike, wait for the glint, strike again. Mash, and the chain breaks.</p>
     <div class="keys k-portrait">
       <span>Lower-left thumb</span><span>move</span>
