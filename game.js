@@ -2123,16 +2123,17 @@ const SFX = {
     [640, 1490, 2380, 3720].forEach((f, i) => tn({ dur: 0.55 - i * 0.09, f0: f * rand(0.97, 1.03), f1: f * 0.985, gain: 0.16 / (i + 1) + 0.04, attack: 0.002 }));
     nz({ dur: 0.08, type: 'highpass', f0: 2500, f1: 5200, gain: 0.35 });
   },
-  screech(p = 1) {
-    tn({ dur: 0.65, type: 'sawtooth', f0: 1150 * p, f1: 480 * p, gain: 0.2, lp: 2600, vib: 90, vibF: 31 });
-    tn({ dur: 0.55, type: 'square', f0: 760 * p, f1: 330 * p, gain: 0.08, lp: 1800, vib: 60, vibF: 23, delay: 0.03 });
-    nz({ dur: 0.5, f0: 2200, f1: 1200, q: 2, gain: 0.12 });
+  // the beast calls take a pan (-1 left .. 1 right, from Beast.pan()) so a bird off-screen can be heard on its side
+  screech(p = 1, pan = 0) {
+    tn({ dur: 0.65, type: 'sawtooth', f0: 1150 * p, f1: 480 * p, gain: 0.2, lp: 2600, vib: 90, vibF: 31, pan });
+    tn({ dur: 0.55, type: 'square', f0: 760 * p, f1: 330 * p, gain: 0.08, lp: 1800, vib: 60, vibF: 23, delay: 0.03, pan });
+    nz({ dur: 0.5, f0: 2200, f1: 1200, q: 2, gain: 0.12, pan });
   },
-  squawk(p = 1) {
-    tn({ dur: 0.2, type: 'sawtooth', f0: 1350 * p, f1: 760 * p, gain: 0.18, lp: 2800, vib: 70, vibF: 40 });
-    nz({ dur: 0.15, f0: 1800, f1: 1100, q: 2, gain: 0.1 });
+  squawk(p = 1, pan = 0) {
+    tn({ dur: 0.2, type: 'sawtooth', f0: 1350 * p, f1: 760 * p, gain: 0.18, lp: 2800, vib: 70, vibF: 40, pan });
+    nz({ dur: 0.15, f0: 1800, f1: 1100, q: 2, gain: 0.1, pan });
   },
-  snap() { nz({ dur: 0.07, f0: 3200, f1: 1500, q: 3, gain: 0.25 }); tn({ dur: 0.05, f0: 900, f1: 500, gain: 0.1 }); },
+  snap(pan = 0) { nz({ dur: 0.07, f0: 3200, f1: 1500, q: 3, gain: 0.25, pan }); tn({ dur: 0.05, f0: 900, f1: 500, gain: 0.1, pan }); },
   hurt(heavy, variant = (Math.random() * 4) | 0) {
     nz({ dur: 0.16, type: 'lowpass', f0: 900, f1: 260, gain: 0.32 });
     const p = rand(0.9, 1.1), d = 0.03;
@@ -2825,6 +2826,7 @@ function buildBeastPrimitive(scale, pal) {
 }
 
 const beasts = [];
+const tmpPanV = new V3();
 class Beast {
   constructor(level, x, delay, kind) {
     this.level = level;
@@ -2864,12 +2866,12 @@ class Beast {
     this.hitChain = time - this.lastHit < 1.7 ? this.hitChain + 1 : 1; this.lastHit = time;
     if (this.state === 'lunge' && !heavy && !flank) return; // hyper-armour mid-charge, except against a cut from behind
     if (this.hitChain >= 3 && !heavy && !flank && Math.random() < 0.5 * this.aggr) { // breaks the combo with a leap back
-      this.setState('hop'); this.iframes = 0.4; this.vel.copy(dir).multiplyScalar(7.5); SFX.squawk(this.pitch * 1.1);
+      this.setState('hop'); this.iframes = 0.4; this.vel.copy(dir).multiplyScalar(7.5); SFX.squawk(this.pitch * 1.1, this.pan());
       dust(this.pos, 8, 0.6, 1.4); return;
     }
     this.setState('stagger'); this.stagDur = heavy ? 0.6 : flank ? 0.5 : 0.34; this.stagRoll = rand(-0.25, 0.25);
     this.vel.addScaledVector(dir, heavy ? 5.5 : 2.6);
-    if (Math.random() < 0.55) SFX.squawk(this.pitch);
+    if (Math.random() < 0.55) SFX.squawk(this.pitch, this.pan());
   }
   onBlocked(heavy) {
     if (heavy) { this.setState('lungeRec'); this.vel.multiplyScalar(-0.3); }
@@ -2878,14 +2880,20 @@ class Beast {
   die(dir) {
     this.dead = true; this.hp = 0; this.setState('dead'); this.vel.copy(dir).multiplyScalar(4);
     this.dieRoll = Math.random() < 0.5 ? 1.4 : -1.4;
-    SFX.screech(this.pitch * 0.8); slowMo = 0.9;
+    SFX.screech(this.pitch * 0.8, this.pan()); slowMo = 0.9;
     setTimeout(() => { SFX.thud(); dust(this.pos, 22, 1.2, 1.6); addDecal(this.pos.x, this.pos.z, 1.3); }, 520);
     onBeastDeath();
   }
   decide(dist) {
     const r = Math.random();
-    if (dist > 4.2 && r < 0.42 * this.aggr) { this.setState('lungeWind'); SFX.screech(this.pitch); }
+    if (dist > 4.2 && r < 0.42 * this.aggr) { this.setState('lungeWind'); SFX.screech(this.pitch, this.pan()); }
     else this.setState('approach');
+  }
+  // stereo position of this bird's calls: where it is to the left / right of the camera's view, kept off the hard edges
+  pan() {
+    camera.getWorldDirection(tmpPanV); const rx = -tmpPanV.z, rz = tmpPanV.x, l = Math.hypot(rx, rz) || 1;
+    const dx = this.pos.x - camera.position.x, dz = this.pos.z - camera.position.z, d = Math.hypot(dx, dz) || 1;
+    return clamp((dx * rx + dz * rz) / (l * d), -1, 1) * 0.75;
   }
   startPeck(n, wind = 0.38) { this.pecks = n; this.pw = wind / Math.sqrt(this.aggr); this.setState('peckWind'); }
   update(dt) {
@@ -2905,13 +2913,13 @@ class Beast {
         const side = Math.random() < 0.5 ? 1 : -1;
         this.setState('hop'); this.iframes = 0.3;
         this.vel.set(-dirP.z * side, 0, dirP.x * side).multiplyScalar(4.5).addScaledVector(dirP, -5);
-        SFX.squawk(this.pitch * 1.15); dust(this.pos, 6, 0.5, 1.1);
+        SFX.squawk(this.pitch * 1.15, this.pan()); dust(this.pos, 6, 0.5, 1.1);
       }
     }
     switch (this.state) {
       case 'wait': want.set(0, 0, 0); face = 0; if (this.t > 0) { this.setState('enter'); } break;
       case 'enter': want.copy(fwd).multiplyScalar(3.8); face = this.pos.z < -16 ? 0 : yawP;
-        if (this.pos.z > -13.5 || this.t > 3) { this.setState('circle'); this.think = rand(0.6, 1.4); SFX.screech(this.pitch); } break;
+        if (this.pos.z > -13.5 || this.t > 3) { this.setState('circle'); this.think = rand(0.6, 1.4); SFX.screech(this.pitch, this.pan()); } break;
       case 'circle': {
         const tang = new V3(-dirP.z, 0, dirP.x).multiplyScalar(this.cdir * 2.4);
         want.copy(dirP).multiplyScalar((dist - 5) * 1.3).add(tang);
@@ -2926,7 +2934,7 @@ class Beast {
         else if (this.t > 3.5 || pDead) this.setState('circle');
         break;
       case 'peckWind': faceK = 12; velK = 10;
-        if (this.t >= this.pw) { this.setState('peck'); SFX.snap(); }
+        if (this.t >= this.pw) { this.setState('peck'); SFX.snap(this.pan()); }
         break;
       case 'peck': faceK = 2; velK = 20; want.copy(fwd).multiplyScalar(3);
         if (!this.hitDone && dist < 2.55 * this.s && facingErr < 0.65) { this.hitDone = true; hitPlayer(this, Math.round(10 * this.dmgMul * rand(0.9, 1.1)), false); }
@@ -2968,7 +2976,7 @@ class Beast {
       case 'taunt': {
         const tang = new V3(-dirP.z, 0, dirP.x).multiplyScalar(this.cdir * 1.2);
         want.copy(dirP).multiplyScalar((dist - 3.5) * 0.8).add(tang);
-        if (Math.random() < dt * 0.4) SFX.squawk(this.pitch);
+        if (Math.random() < dt * 0.4) SFX.squawk(this.pitch, this.pan());
         break;
       }
       case 'dead': faceK = 0; velK = 3; this.deadT += dt; break;
@@ -4333,7 +4341,7 @@ function tick(rdt) {
 }
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { Beast,
+window.__game = { Beast, SFX,
   P, beasts, hero, camera, scene, THREE, game, settings, Weather, POSE,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
