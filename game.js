@@ -3571,7 +3571,7 @@ $('startBtn').onclick = begin;
 
 // ============================================================ pause menu
 // res: 'auto' (adapts to the frame rate) or a fixed share of the full resolution. Phones start without light shafts.
-const settings = { sens: 1, sound: 0.6, bright: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic' };
+const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-settings') || '{}')); } catch (e) { /* storage unavailable */ }
 // brightness (like medieval-sim's): scales the tone-mapping exposure, so it lifts the gloom without washing out the sky
 const applyBright = () => Daylight.update(); // brightness scales the exposure, which the time of day also sets
@@ -3585,7 +3585,7 @@ function pauseGame() {
   paused = true;
   for (const k in keys) keys[k] = false; mouseR = false; mouseL = false; touch.reset?.();
   $('optMusic').value = Music.volume; $('optSound').value = settings.sound; $('optSens').value = settings.sens; $('optLock').checked = lockOn;
-  $('optBright').value = settings.bright; $('optWeather').value = settings.weather; $('optShafts').checked = settings.shafts !== false;
+  $('optBright').value = settings.bright; $('optShake').value = settings.shake ?? 1; $('optWeather').value = settings.weather; $('optShafts').checked = settings.shafts !== false;
   $('optRes').value = String(settings.res); $('optPerf').checked = !!settings.perf; $('optControls').value = gothic() ? 'gothic' : 'classic';
   $('pause').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -3612,6 +3612,7 @@ $('optSound').oninput = e => { settings.sound = +e.target.value; if (master) mas
 $('optSens').oninput = e => { settings.sens = +e.target.value; saveSettings(); };
 $('optLock').onchange = e => { lockOn = e.target.checked; saveSettings(); };
 $('optControls').onchange = e => { saveSettings(); settings.controls = e.target.value; applyControls(); saveSettings(); $('optLock').checked = lockOn; };
+$('optShake').oninput = e => { settings.shake = +e.target.value; saveSettings(); };
 $('optBright').oninput = e => { settings.bright = +e.target.value; applyBright(); saveSettings(); };
 $('optWeather').onchange = e => { settings.weather = e.target.value; saveSettings(); };
 $('optShafts').onchange = e => { settings.shafts = e.target.checked; saveSettings(); };
@@ -3971,7 +3972,8 @@ function updateCamera(dt) {
   if (snap) { camLook.copy(look); camera.position.copy(cp); }
   camLook.lerp(look, 1 - Math.exp(-10 * dt));
   camera.position.lerp(cp, 1 - Math.exp(-14 * dt));
-  if (shake > 0) { camera.position.add(new V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(shake * 0.12)); shake = Math.max(0, shake - dt * 2.2); }
+  // the Camera shake option scales it (0 turns it off; the pad's rumble is separate and stays)
+  if (shake > 0) { camera.position.add(tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(shake * 0.12 * (settings.shake ?? 1))); shake = Math.max(0, shake - dt * 2.2); }
   camera.lookAt(camLook);
   if (window.__dbgCam) { camera.position.copy(window.__dbgCam.pos); camera.lookAt(window.__dbgCam.target); } // debug: a fixed view
 }
@@ -4373,7 +4375,7 @@ function tick(rdt) {
 }
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { Beast, SFX,
+window.__game = { Beast, SFX, setShake: v => { shake = v; },
   P, beasts, hero, camera, scene, THREE, game, settings, Weather, POSE,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
