@@ -2438,7 +2438,7 @@ function buildFace(headBone, hairMat, skinMat) {
   skinPts.forEach((p, i) => P.setXYZ(i, p.x, p.y, p.z)); skinGeo.computeVertexNormals();
   const NRM = skinGeo.attributes.normal;
   // skin tones: fair, warmer and rosier on the cheeks, nose and ears, pink lips
-  const skinC = new Float32Array(N * 3), base0 = lin(0xdcb09a), rosy = lin(0xd09080), lip = lin(0xb47268), shade = lin(0x9a7464), tc = new THREE.Color();
+  const skinC = new Float32Array(N * 3), base0 = lin(0xb8855f), rosy = lin(0xb26c56), lip = lin(0x985a4e), shade = lin(0x7c5444), tc = new THREE.Color();
   for (let i = 0; i < N; i++) {
     const p = skinPts[i], ax = Math.abs(p.x);
     tc.copy(base0).lerp(rosy, clamp(gauss(ax, p.y, 0.05, 0.07, 0.02, 0.018) * 0.22 + gauss(p.x, p.y, 0, 0.065, 0.012, 0.02) * 0.25, 0, 1));
@@ -2490,7 +2490,7 @@ function buildFace(headBone, hairMat, skinMat) {
     geo.setIndex(keep); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, hairMat); head.add(m); return m;
   }
-  const DARK = lin(0x2c2018), DARK2 = lin(0x34261c), GREY = lin(0x7d7a76), TIP = lin(0x8c7a5e);
+  const DARK = lin(0x2c2018), DARK2 = lin(0x34261c), GREY = lin(0x7d7a76), TIP = lin(0x5a4632);
   // short back and sides, a little longer towards the top
   shell(scalpMask, p => lerp(0.004, 0.022, smoothstep(0.14, 0.21, p.y)), (p, m, c) => c.copy(DARK).lerp(DARK2, smoothstep(0.15, 0.21, p.y)));
   shell(beardMask, p => (p.y < 0.0 ? 0.012 : 0.0095) - (p.z > 0.05 && p.y > 0.0 ? 0.0035 : 0), (p, m, c) => {
@@ -2548,7 +2548,7 @@ function buildFace(headBone, hairMat, skinMat) {
     ep.setXYZ(i, (x * (0.3 + rim * 0.12 + lobe) - bowl * 0.3) * 0.03, y * 0.036 * (y > 0 ? 1.05 : 0.95), z * 0.021 * (1 - 0.25 * smoothstep(0.2, -0.9, y)));
   }
   earGeo.computeVertexNormals();
-  const ec = new Float32Array(ep.count * 3), earC = lin(0xd9a491), earIn = lin(0xb88070), cc = new THREE.Color();
+  const ec = new Float32Array(ep.count * 3), earC = lin(0xb47e62), earIn = lin(0x965e4c), cc = new THREE.Color();
   for (let i = 0; i < ep.count; i++) { const x = ep.getX(i), y = ep.getY(i), z = ep.getZ(i); cc.copy(earC).lerp(earIn, x > 0 ? clamp(Math.exp(-((y / 0.02) ** 2 + (z / 0.012) ** 2)) * 0.8, 0, 1) : 0); ec[i * 3] = cc.r; ec[i * 3 + 1] = cc.g; ec[i * 3 + 2] = cc.b; }
   earGeo.setAttribute('color', new THREE.BufferAttribute(ec, 3));
   for (const s of [-1, 1]) {
