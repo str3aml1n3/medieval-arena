@@ -1504,18 +1504,58 @@ class Particles {
 const fxAdd = new Particles(1800, true);   // fire, sparks, embers
 const fxNorm = new Particles(1400, false); // blood, dust, feathers
 
-const decalGeo = new THREE.CircleGeometry(1, 14); decalGeo.rotateX(-Math.PI / 2);
+// Blood on the ground, matte because it soaks into the earth (a glossy one mirrored the sky and turned pale): ragged splashes with flung drops and a thin, soaked-in rim, never two quite alike. Small ones are
+// flat cards; the pool under a fallen beast is a fine mesh laid over the terrain, so no hump cuts through it.
+const decalGeo = new THREE.PlaneGeometry(2, 2); decalGeo.rotateX(-Math.PI / 2);
 const decals = [];
 for (let i = 0; i < 160; i++) {
-  const m = new THREE.Mesh(decalGeo, new THREE.MeshStandardMaterial({ color: 0x3d0705, roughness: 0.35, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  const m = new THREE.Mesh(decalGeo, new THREE.MeshLambertMaterial({ color: 0x3a0806, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
   m.visible = false; m.receiveShadow = true; scene.add(m); decals.push(m);
 }
-let decalIdx = 0;
+const pools = [];
+{ // drawn with real randomness: the seeded sequence builds the town, and drawing from it here would rearrange that
+  const seeded = Math.random; Math.random = realRandom;
+  const splats = [0, 1, 2, 3].map(() => {
+    const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+    const ph = [2, 3, 5, 8].map(n => [n, rand(0, 6.28), rand(0.3, 1) * 0.2 / Math.sqrt(n)]);
+    const edge = a => 78 * (1 + ph.reduce((q, [n, o, k]) => q + Math.sin(a * n + o) * k, 0));
+    const blob = k => { g.beginPath(); for (let i = 0; i <= 90; i++) { const a = i / 90 * Math.PI * 2, r = edge(a) * k; g.lineTo(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r); } g.fill(); };
+    for (const [k, v, blur] of [[1.06, 95, 7], [0.98, 190, 3], [0.82, 255, 9]]) { g.filter = `blur(${blur}px)`; g.fillStyle = `rgb(${v},${v},${v})`; blob(k); }
+    g.filter = 'blur(1px)'; // drops flung off the edge
+    for (let i = 0; i < 22; i++) {
+      const a = rand(0, 6.28), d = Math.min(118, edge(a) * rand(1.04, 1.5)), r = rand(1, 5) * (1.3 - d / 130), v = Math.round(rand(150, 235));
+      g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.ellipse(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, r * rand(1, 2), r, a, 0, 7); g.fill();
+    }
+    const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
+  });
+  decals.forEach((m, i) => { m.material.alphaMap = splats[i % splats.length]; });
+  for (let i = 0; i < 8; i++) {
+    const mat = decals[i].material.clone(); mat.opacity = 0.94;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 24, 24), mat);
+    m.userData.flat = m.geometry.attributes.position.array.slice();
+    m.visible = false; m.receiveShadow = true; scene.add(m); pools.push(m);
+  }
+  Math.random = seeded;
+}
+let decalIdx = 0, poolIdx = 0;
 function addDecal(x, z, s) {
   const m = decals[decalIdx]; decalIdx = (decalIdx + 1) % decals.length;
+  s *= 1.6; // the splash fills about 60 % of its card
   m.position.set(x, groundH(x, z) + 0.011 + Math.random() * 0.004, z);
   m.scale.set(s, 1, s * rand(0.6, 1)); m.rotation.y = rand(0, 6.28);
   m.visible = true;
+}
+function addPool(x, z, s) {
+  const m = pools[poolIdx]; poolIdx = (poolIdx + 1) % pools.length;
+  const at = m.geometry.attributes.position, f = m.userData.flat, a = rand(0, 6.28), c = Math.cos(a), n = Math.sin(a);
+  const w = s * 1.6, h = w * rand(0.7, 1);
+  for (let i = 0; i < at.count; i++) {
+    const u = f[i * 3] * w, v = f[i * 3 + 1] * h, px = u * c - v * n, pz = -(u * n + v * c);
+    at.setXYZ(i, px, groundH(x + px, z + pz) + 0.02, pz);
+  }
+  at.needsUpdate = true; m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
+  m.position.set(x, 0, z); m.visible = true;
 }
 const tmpV = new V3(), tmpV2 = new V3();
 function bloodBurst(p, dir, n) {
@@ -2934,7 +2974,7 @@ class Beast {
     this.dead = true; this.hp = 0; this.setState('dead'); this.vel.copy(dir).multiplyScalar(4);
     this.dieRoll = Math.random() < 0.5 ? 1.4 : -1.4;
     SFX.screech(this.pitch * 0.8, this.pan()); slowMo = 0.9;
-    setTimeout(() => { SFX.thud(); dust(this.pos, 22, 1.2, 1.6); addDecal(this.pos.x, this.pos.z, 1.3); }, 520);
+    setTimeout(() => { SFX.thud(); dust(this.pos, 22, 1.2, 1.6); addPool(this.pos.x, this.pos.z, 1.15 * this.s); }, 520);
     onBeastDeath();
   }
   decide(dist) {
@@ -3605,7 +3645,7 @@ function resetGame() {
   Object.assign(P, { hp: P.maxHp, st: P.maxSt, state: 'idle', t: 0, combo: 0, ghostHp: P.maxHp, iframes: 0, pain: 0, jy: 0, vy: 0 });
   P.pos.set(0, 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI;
   hero.root.rotation.x = 0; hero.root.position.y = 0;
-  for (const d of decals) d.visible = false;
+  for (const d of [...decals, ...pools]) d.visible = false;
   startRound(1);
 }
 function toRoman(n) { const r = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]; let s = ''; for (const [v, c] of r) while (n >= v) { s += c; n -= v; } return s; }
