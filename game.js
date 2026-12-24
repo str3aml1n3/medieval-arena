@@ -1396,6 +1396,28 @@ function bakeStatic(group) {
 }
 
 
+// Solid things on the arena floor: { x, z, r }. They all stand against the palisade, so each also blocks the strip
+// between itself and the wall: whoever runs into one slides off sideways or inwards and can't get wedged behind it.
+const obstacles = [];
+function keepOut(pos, radius) {
+  for (let pass = 0; pass < 3; pass++) {
+    let hit = false;
+    for (const o of obstacles) {
+      const l = Math.hypot(o.x, o.z), ux = o.x / l, uz = o.z / l;
+      const out = Math.max(0, (pos.x - o.x) * ux + (pos.z - o.z) * uz); // how far behind it, towards the wall
+      const dx = pos.x - o.x - ux * out, dz = pos.z - o.z - uz * out, d = Math.hypot(dx, dz), min = o.r + radius;
+      if (d >= min) continue;
+      hit = true;
+      // run into its side and he is eased inwards as well (not from the front), so fleeing along the wall leads round it
+      if (d > 1e-4) {
+        const nx = dx / d, nz = dz / d, inw = 0.9 * (min - d) * Math.abs(nx * uz - nz * ux);
+        pos.x += nx * (min - d) - ux * inw; pos.z += nz * (min - d) - uz * inw;
+      }
+      else { pos.x -= ux * (min + out); pos.z -= uz * (min + out); } // dead centre: back into the arena
+    }
+    if (!hit) break;
+  }
+}
 // props scattered around the edge
 const banners = [];
 (function props() {
@@ -1412,11 +1434,13 @@ const banners = [];
   for (const [a, s] of spots) {
     const r = 16.9;
     mesh(new THREE.BoxGeometry(s, s, s), crateMat, fixed, [Math.sin(a) * r, s / 2, Math.cos(a) * r], [0, rand(0, 3), 0]);
+    obstacles.push({ x: Math.sin(a) * r, z: Math.cos(a) * r, r: s * 0.6 }); // between the square's half side and half diagonal
   }
   const barrelMat = surfMat(woodTex, 0.9, 2.5, 0, { color: 0x9a8070 });
   for (const a of [0.55, -1.4, 2.0, -2.75]) {
     const r = 17.0;
     const b = mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.1, 14), barrelMat, fixed, [Math.sin(a) * r, 0.55, Math.cos(a) * r]);
+    obstacles.push({ x: Math.sin(a) * r, z: Math.cos(a) * r, r: 0.45 });
     mesh(new THREE.TorusGeometry(0.43, 0.03, 6, 18), rustM, b, [0, 0.35, 0], [Math.PI / 2, 0, 0]);
     mesh(new THREE.TorusGeometry(0.43, 0.03, 6, 18), rustM, b, [0, -0.35, 0], [Math.PI / 2, 0, 0]);
   }
@@ -3085,6 +3109,7 @@ class Beast {
     if (this.state !== 'wait' && this.state !== 'enter') {
       const l = Math.hypot(this.pos.x, this.pos.z);
       if (l > ARENA_R - this.radius * 0.6) { const k = (ARENA_R - this.radius * 0.6) / l; this.pos.x *= k; this.pos.z *= k; }
+      keepOut(this.pos, this.radius * 0.7);
     }
     this.animate(dt, dist, yawP);
   }
@@ -3564,6 +3589,7 @@ function updatePlayer(dt) {
   P.pos.addScaledVector(P.vel, dt);
   const l = Math.hypot(P.pos.x, P.pos.z);
   if (l > ARENA_R) { P.pos.x *= ARENA_R / l; P.pos.z *= ARENA_R / l; }
+  keepOut(P.pos, 0.3);
   hero.root.position.x = P.pos.x; hero.root.position.z = P.pos.z;
   // knocked out of a jump (hit in the air): he still falls back down
   if (P.state !== 'jump' && P.jy > 0) { P.vy -= 14 * dt; P.jy = Math.max(0, P.jy + P.vy * dt); if (P.jy === 0) P.vy = 0; }
@@ -4496,7 +4522,7 @@ function tick(rdt) {
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
 window.__game = { Beast, SFX, setShake: v => { shake = v; },
-  P, beasts, hero, camera, scene, THREE, game, settings, Weather, POSE,
+  P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
   press(code) { pressed.add(code); }, Daylight, adapt: s => adaptResolution(s), get pixelRatio() { return pixelRatio; }, setHour: h => { Daylight.setHour(h); },
