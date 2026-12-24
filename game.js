@@ -3604,7 +3604,7 @@ function showMsg(text, sub = '', dur = 2.2) {
 function startRound(n) {
   game.round = n; game.state = 'play';
   for (const e of beasts) e.dispose();
-  beasts.length = 0;
+  beasts.length = 0; lockTarget = null; // a restart clears living birds away: don't stay locked on to one that is gone
   // Rounds alternate: odd rounds bring a pack of plain Thornbeaks, one more each time (1, 2, 3, 4 at most), slowly
   // getting tougher; even rounds bring a single harder bird, alone: an Ashen Thornbeak in round two, a Bloodcrest from
   // round four, each stronger than the pack before it.
@@ -3642,7 +3642,9 @@ function onPlayerDeath() {
   }, 2200);
 }
 function resetGame() {
-  Object.assign(P, { hp: P.maxHp, st: P.maxSt, state: 'idle', t: 0, combo: 0, ghostHp: P.maxHp, iframes: 0, pain: 0, jy: 0, vy: 0 });
+  Object.assign(P, { hp: P.maxHp, st: P.maxSt, state: 'idle', t: 0, combo: 0, ghostHp: P.maxHp, iframes: 0, pain: 0, jy: 0, vy: 0,
+    queued: null, pendingAtk: null, atkBuf: null, chainGrace: 0, comboT: 0, mercyT: 0 });
+  hero.bladeMat.emissive.setRGB(0, 0, 0); trail.samples.length = 0; hitStop = slowMo = shake = 0; // a restart can cut a swing or a hit short
   P.pos.set(0, 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI;
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
