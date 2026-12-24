@@ -92,6 +92,8 @@ wind-up. Each round raises HP, damage (`dmgMul`), aggression (`aggr`) and the nu
   aside and back with brief invulnerability, and often pecks straight back as it lands. `skill` starts at 4 % and rises
   7 points per round, up to 45 %.
 - **Combo breaker:** after three quick hits it may leap back out of the chain.
+- **Packs take turns:** at most two birds press the attack at once (`PACK_ATTACKERS`), only one of them with a charge;
+  the rest circle until there is room.
 - **Hyper-armour:** a charging beast doesn't flinch from normal blows.
 - **From behind:** a cut landing in the beast's back half does 1.35× damage, always staggers it, and gets past both the
   hyper-armour and the combo breaker.

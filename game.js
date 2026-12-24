@@ -2874,6 +2874,10 @@ function buildBeastPrimitive(scale, pal) {
 }
 
 const beasts = [];
+// A pack takes turns: at most two birds press the attack at once, only one of them with a charge, while the rest keep
+// circling until there is room. Otherwise four birds could all strike together, which no parry or step can answer.
+const PACK_ATTACKERS = 2;
+const PRESSING = new Set(['approach', 'peckWind', 'peck', 'peckRec', 'lungeWind', 'lunge']);
 const tmpPanV = new V3();
 class Beast {
   constructor(level, x, delay, kind) {
@@ -2933,8 +2937,11 @@ class Beast {
     onBeastDeath();
   }
   decide(dist) {
+    let pressing = 0, charging = false;
+    for (const e of beasts) if (e !== this && !e.dead && PRESSING.has(e.state)) { pressing++; charging ||= e.state === 'lungeWind' || e.state === 'lunge'; }
+    if (pressing >= PACK_ATTACKERS) { this.think = this.t + rand(0.25, 0.7); return; } // not its turn: circle on
     const r = Math.random();
-    if (dist > 4.2 && r < 0.42 * this.aggr) { this.setState('lungeWind'); SFX.screech(this.pitch, this.pan()); }
+    if (dist > 4.2 && !charging && r < 0.42 * this.aggr) { this.setState('lungeWind'); SFX.screech(this.pitch, this.pan()); }
     else this.setState('approach');
   }
   // stereo position of this bird's calls: where it is to the left / right of the camera's view, kept off the hard edges
