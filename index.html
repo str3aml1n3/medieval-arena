@@ -105,7 +105,7 @@
   #bAtk { right:calc(env(safe-area-inset-right) + 22px); bottom:22px; width:86px; height:86px; font-size:14px; }
   #bParry { right:calc(env(safe-area-inset-right) + 120px); bottom:16px; width:64px; height:64px; }
   #bDodge { right:calc(env(safe-area-inset-right) + 100px); bottom:92px; width:58px; height:58px; }
-  #bDraw { right:calc(env(safe-area-inset-right) + 30px); bottom:122px; width:56px; height:56px; }
+  #bDraw { right:calc(env(safe-area-inset-right) + 30px); bottom:122px; width:56px; height:56px; font-size:9px; letter-spacing:.02em; }
   #bLock { right:calc(env(safe-area-inset-right) + 168px); bottom:96px; width:48px; height:48px; font-size:10px; }
   #bPause { right:calc(env(safe-area-inset-right) + 14px); top:12px; width:40px; height:40px; font-size:14px; letter-spacing:0; }
   body.touch #round { right:calc(env(safe-area-inset-right) + 66px); }
@@ -125,13 +125,14 @@
   #bTarget, #gHint { display:none; }
   body.portrait .tb:not(#bPause):not(#bTarget) { display:none; }
   body.portrait #bTarget { display:flex; right:calc(env(safe-area-inset-right) + 14px); top:60px; width:40px; height:40px; font-size:16px; letter-spacing:0; }
-  body.portrait #gHint { display:block; position:absolute; right:14px; bottom:calc(env(safe-area-inset-bottom) + 16px); width:46%; text-align:right; font-family:Georgia,serif; font-size:11.5px; line-height:1.5; color:rgba(234,223,200,.55); text-shadow:0 1px 2px #000; pointer-events:none; }
+  body.portrait #gHint { display:block; position:absolute; right:14px; bottom:calc(env(safe-area-inset-bottom) + 16px); width:calc(48vw - 44px); text-align:right; font-family:Georgia,serif; font-size:11.5px; line-height:1.5; color:rgba(234,223,200,.55); text-shadow:0 1px 2px #000; pointer-events:none; }
   body.portrait #gHint b { color:rgba(217,180,106,.8); font-weight:normal; }
   body.portrait #stickHint { left:calc(25% - 42px); bottom:calc(env(safe-area-inset-bottom) + 110px); }
   body.portrait #php { width:calc(52vw - 24px); left:14px; } body.portrait #pst { width:calc(38vw - 20px); left:14px; } body.portrait #stance { left:16px; font-size:9.5px; }
   body.portrait #ebox { top:14px; width:calc(62vw - 24px); }
   body.portrait #round { top:112px; right:16px; font-size:13px; }
-  body.portrait #combo { right:16px; top:30%; }
+  body.portrait #combo { right:16px; top:calc(30% + 58px); } /* below the round banner */
+  body.touch:not(.portrait) #combo { right:calc(env(safe-area-inset-right) + 66px); top:50px; } /* sideways the buttons fill the right edge: under the round instead */
   body.portrait #msg { font-size:28px; letter-spacing:.12em; } body.portrait #sub { top:calc(30% + 30px); font-size:12px; white-space:nowrap; }
   body.portrait .panel { padding:18px 16px; max-height:100vh; overflow:auto; box-sizing:border-box; }
   body.portrait .panel h1 { font-size:36px; } body.portrait .panel .tag { font-size:11px; letter-spacing:.25em; }
@@ -266,7 +267,7 @@
   <div class="tb" id="bPause">II</div>
   <div class="tb" id="bTarget">⇄</div>
   <div id="gest"></div>
-  <div id="gHint"><b>tap</b> strike · <b>hold</b> guard<br><b>swipe ← →</b> side cut · <b>swipe ↓</b> step back</div>
+  <div id="gHint"><b>tap</b> strike · <b>hold</b> guard<br><b>swipe ← →</b> side cut · <b style="white-space:nowrap">swipe ↓</b> step back</div>
 </div>
 <div id="loading">
   <div class="panel">

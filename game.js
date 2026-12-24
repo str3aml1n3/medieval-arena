@@ -4178,7 +4178,7 @@ function updateHUD(dt) {
   setBar(H('php', '.fill'), P.hp / P.maxHp);
   setBar(H('php', '.ghost'), P.ghostHp / P.maxHp);
   setBar(H('pst', '.fill'), P.st / P.maxSt);
-  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? 'KNOCKED DOWN — SPACE TO RISE' : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
+  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? `KNOCKED DOWN — ${touch.portrait ? 'TAP' : touch.enabled ? 'TAP STRIKE' : gamepad.active ? 'PRESS A' : 'SPACE'} TO RISE` : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
   const tgt = shownFoe();
   const eb = H('ebox');
   if (tgt && game.state !== 'title') {
