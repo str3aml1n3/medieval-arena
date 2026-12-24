@@ -2898,7 +2898,8 @@ class Beast {
     this.cdir = Math.random() < 0.5 ? 1 : -1; this.think = 1; this.pecks = 1; this.pw = 0.38; this.hitDone = false;
     this.gait = rand(0, 6); this.lastSg = 1; this.iframes = 0; this.hitChain = 0; this.lastHit = -10;
     this.flash = 0; this.lookOff = 0; this.lookT = 0; this.seed = rand(0, 100); this.stagDur = 0.3; this.stagRoll = 0;
-    this.pitch = rand(0.9, 1.1) - level * 0.012 - (this.s - 0.8) * 0.45; // the big ones call lower this.dead = false; this.deadT = 0;
+    this.pitch = rand(0.9, 1.1) - level * 0.012 - (this.s - 0.8) * 0.45; // the big ones call lower
+    this.dead = false; this.deadT = 0;
     this.lungeDir = new V3(); this.fwd = new V3(0, 0, 1);
     // how well it reads the hero's wind-ups (medieval-sim's `skill`): rare at first, a real threat by round six
     this.skill = Math.min(0.45, 0.04 + 0.07 * (level - 1)); this.reacted = -1;
@@ -4111,6 +4112,18 @@ const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge']); let t
 // an action refused for want of stamina: the stamina bar flashes red and shakes, once per press
 let windedT = 0;
 function winded() { if (windedT < 0.2) { SFX.winded(); gamepad.buzz = 1; } windedT = 0.45; } // the breath at most once per flash
+// Whose health the bar at the top shows: the locked beast; without a lock the one you cut last (for 4 s), or else the
+// nearest, never just the first of the pack.
+function shownFoe() {
+  const t = currentTarget(); if (t) return t;
+  let hit = null, near = null, nd = 1e9;
+  for (const e of beasts) {
+    if (e.dead || e.state === 'wait') continue;
+    if (time - e.lastHit < 4 && (!hit || e.lastHit > hit.lastHit)) hit = e;
+    const d = Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z); if (d < nd) { nd = d; near = e; }
+  }
+  return hit || near;
+}
 function updateHUD(dt) {
   windedT = Math.max(0, windedT - dt); H('pst').classList.toggle('winded', windedT > 0);
   P.ghostHp = damp(P.ghostHp, P.hp, 3, dt);
@@ -4118,14 +4131,14 @@ function updateHUD(dt) {
   setBar(H('php', '.ghost'), P.ghostHp / P.maxHp);
   setBar(H('pst', '.fill'), P.st / P.maxSt);
   putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? 'KNOCKED DOWN — SPACE TO RISE' : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
-  const tgt = currentTarget() || beasts.find(e => !e.dead && e.state !== 'wait');
+  const tgt = shownFoe();
   const eb = H('ebox');
   if (tgt && game.state !== 'title') {
     putStyle(eb, 'opacity', '1');
-    tgt.ghostHp = damp(tgt.ghostHp, tgt.hp, 3, dt);
+    for (const e of beasts) e.ghostHp = damp(e.ghostHp, e.hp, 3, dt); // all of them, so a bird you turn back to doesn't replay an old wound
     setBar(H('ebar', '.fill'), tgt.hp / tgt.maxHp);
     setBar(H('ebar', '.ghost'), tgt.ghostHp / tgt.maxHp);
-    putText(H('ename'), tgt.name);
+    putText(H('ename'), beasts.length > 1 ? `${tgt.name} · ${beasts.filter(e => !e.dead).length} LEFT` : tgt.name);
   } else putStyle(eb, 'opacity', '0');
   // a small gold chevron over the locked beast's head
   if (touch.enabled) putStyle(H('touch'), 'visibility', game.state === 'title' || !H('overlay').classList.contains('hidden') ? 'hidden' : '');
