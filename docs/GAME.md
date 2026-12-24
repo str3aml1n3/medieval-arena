@@ -1,7 +1,7 @@
 # Game architecture
 
 Everything runs from one ES module, `game.js`, on three.js 0.160 (loaded from unpkg through the import map in
-`index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb` and the hero's textures (`textures/hero-*.jpg`),
+`index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb` and their textures (`textures/hero-*.jpg`, `textures/thornbeak-*.jpg`),
 plus the music samples streamed from midi-js-soundfonts. Everything else (geometry, textures, sounds) is generated at
 runtime. If a model fails to load, the game falls back to its primitive version.
 
@@ -67,7 +67,7 @@ names). Animation is procedural:
 - **Build stamp:** `version.js` (build number and UTC date) is shown on the loading, title and pause screens. `tools/bump_version.py` bumps it.
 - **Hero shape:** head, body and hands are one mesh, measured by tools/hero_maps.py from normal and depth maps of him (art/hero). `buildFace`, an earlier head sculpted in code, is kept but nothing calls it now.
 - **Hero body** (`bendBody`): the `Body` mesh becomes a skinned mesh on the same joints the poses drive. Each vertex follows up to three joints (`_JOINT`, `_WEIGHT`, numbered as `BODY_JOINTS`). He was drawn with his arms held out, so the shoulders and elbows carry `bind`, their turn in that pose. `grip` on a hand is where the fist holds the sword. `setSwordInHand(inHand, true)` lets the sword glide between hand and scabbard (`easeSword`); `POSE.draw` puts the fist on the hilt, so refit it if the model or the scabbard moves.
-- **Thornbeak surfaces:** the feathers (plume, rust and belly) carry a feather texture of overlapping vanes, each with a shaft and barbs. The beak, thorns and talons carry layered keratin with growth streaks, and the legs pebbled, scaly skin. All of it uses `triplanarDetail`. The lock-on highlight is a rim light (`rimHighlight`): a warm glow at the silhouette edges only, so the plumage keeps its colour and texture. The hit flash stays a brief emissive flash.
+- **Thornbeak** (`loadBeast`, `buildBeast`): one skinned mesh (`Skin`) and two pairs of eye meshes, measured by tools/bird_maps.py from drawings, normal and depth maps (art/thornbeak). Every bird shares the geometry and textures and has its own skeleton and material. Each vertex follows up to three joints (`_JOINT`, `_WEIGHT`, numbered as `BEAST_JOINTS`), and `bind` on a joint is its turn about X in the drawn pose. Each of `PALETTES` has its own 2048² colour map; the normal and roughness maps are shared. The lock-on highlight is a rim light (`rimHighlight`): a warm glow at the silhouette edges only, so the plumage keeps its colour and texture. The hit flash stays a brief emissive flash. The stand-in used if the model fails to load has procedural feather and keratin textures (`triplanarDetail`).
 - **Hero textures** (`loadHeroTextures`): colour, normal and metal (green = roughness, blue = metal), 2048² each, laid out by tools/build_hero.py. The sword and scabbard use two tiling normal maps instead. A texture that fails to load is skipped.
 - **Mountains:** one ring of terrain pushed up by ridged noise, with vertex colours for the forested foothills, the rock and the snow.
 - **Reflections:** materials avoid the plastic look. There's no clearcoat on the armour, leather or boots; the stone and roof sheen is neutral and weaker; and the sky reflection on dull surfaces is turned down. A patch to `lights_fragment_end` adds approximate specular occlusion: the sky reflection on non-metals fades with the direct light reaching the point, down to a third in full shadow.
@@ -92,6 +92,8 @@ wind-up. Each round raises HP, damage (`dmgMul`), aggression (`aggr`) and the nu
   aside and back with brief invulnerability, and often pecks straight back as it lands. `skill` starts at 4 % and rises
   7 points per round, up to 45 %.
 - **Combo breaker:** after three quick hits it may leap back out of the chain.
+- **Packs take turns:** at most two birds press the attack at once (`PACK_ATTACKERS`), only one of them with a charge;
+  the rest circle until there is room.
 - **Hyper-armour:** a charging beast doesn't flinch from normal blows.
 - **From behind:** a cut landing in the beast's back half does 1.35× damage, always staggers it, and gets past both the
   hyper-armour and the combo breaker.
