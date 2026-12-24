@@ -2786,6 +2786,15 @@ const P = {
   hitSet: new Set(), iframes: 0, stunDur: 0, gait: 0, lastSg: 1, stDelay: 0, swapDone: false, swungSound: false, dodgeDir: new V3(),
   combo: 0, comboT: 0, sheathing: false, ghostHp: 100, gaitW: 0, bank: 0, prevYaw: Math.PI, visYaw: 0, seg: -1, swingId: 0, hurtBack: false, jy: 0, vy: 0, jumpVel: new V3(),
 };
+// He goes over onto his back, `T` seconds from P.t = 0. True on the step he hits the ground.
+const DIE_T = 0.55; // how long that takes when he is killed
+function fallBack(T, push, dt) {
+  const f = toppled(P.t, T, push), hit = P.t >= T && P.t - dt < T;
+  hero.root.rotation.x = -1.45 * f;
+  hero.root.position.y = groundH(P.pos.x, P.pos.z) + P.jy + 0.12 * f;
+  if (hit) { dust(P.pos, 14, 0.9, 1.3); shake = Math.max(shake, 0.2); }
+  return hit;
+}
 // knocked down or getting up: no control, no turning
 const isDown = () => P.state === 'dead' || P.state === 'down' || P.state === 'getup';
 
@@ -2976,6 +2985,9 @@ const PACK_ATTACKERS = 2;
 const PRESSING = new Set(['approach', 'peckWind', 'peck', 'peckRec', 'lungeWind', 'lunge']);
 const tmpPanV = new V3(), tmpSole = new V3();
 const FALL_T = 0.55; // seconds of game time a killed bird takes to hit the ground
+// How far over a falling body is, `t` seconds into a fall that takes `T`: slowly at first, then faster and faster, and it
+// rocks once as it lands. `push` is how much of it a shove does, evenly from the start. 0 = upright, 1 = lying.
+const toppled = (t, T, push = 0) => { const u = t / T, v = (u - 1) / 0.45; return u < 1 ? u * (push + (1 - push) * u) : v < 1 ? 1 - 0.07 * Math.sin(Math.PI * v) : 1; };
 class Beast {
   constructor(level, x, delay, kind) {
     this.level = level;
@@ -3205,9 +3217,7 @@ class Beast {
       R.root.position.y -= low;
     }
     if (st === 'dead') {
-      // it topples: slowly at first, then faster and faster, and rocks once as it lands on its side
-      const u = this.deadT / FALL_T, v = (u - 1) / 0.45;
-      const fall = u < 1 ? u * u : v < 1 ? 1 - 0.07 * Math.sin(Math.PI * v) : 1;
+      const fall = toppled(this.deadT, FALL_T); // onto its side
       R.root.rotation.z = this.dieRoll * fall;
       // the fallen sink into the arena floor at the end of the breather, instead of blinking out at the next gong
       const sink = game.state === 'between' ? clamp(1 - game.betweenT / 1.5, 0, 1) : 0;
@@ -3533,8 +3543,7 @@ function updatePlayer(dt) {
     }
     case 'down': { // flat on his back in the sand
       P.t += dt; tp = POSE.down; k = 9; velK = 4;
-      hero.root.rotation.x = damp(hero.root.rotation.x, -1.45, 9, dt);
-      hero.root.position.y = damp(hero.root.position.y, groundH(P.pos.x, P.pos.z) + 0.12, 9, dt);
+      fallBack(0.36, 0.6, dt);
       P.iframes = Math.max(P.iframes, 0.5);
       if (P.t > 2.4 || (P.t > 0.7 && (wantDodge || wantAttack || fw))) { P.state = 'getup'; P.t = 0; SFX.dodge(); dust(P.pos, 6, 0.4, 0.8); }
       break;
@@ -3549,8 +3558,7 @@ function updatePlayer(dt) {
     }
     case 'dead': {
       P.t += dt; tp = POSE.dead; k = 6; velK = 3;
-      hero.root.rotation.x = damp(hero.root.rotation.x, -1.45, 5, dt);
-      hero.root.position.y = damp(hero.root.position.y, groundH(P.pos.x, P.pos.z) + 0.12, 5, dt);
+      if (fallBack(DIE_T, 0.3, dt)) SFX.thud();
       break;
     }
   }
@@ -3623,11 +3631,12 @@ function updatePlayer(dt) {
     tp.neck[0] += Math.sin(w * 1.7) * 0.28 * pn; tp.neck[1] += Math.sin(w * 0.9 + 2) * 0.35 * pn;
     if (!busy) { tp.lSh[0] -= (0.5 + Math.sin(w * 1.1) * 0.25) * pn; tp.lSh[2] -= 0.35 * pn; tp.lEl[0] -= 1.2 * pn; } // clutches the wound
     tp.lKn[0] += Math.max(0, Math.sin(w * 0.8)) * 0.4 * pn; tp.rKn[0] += Math.max(0, -Math.sin(w * 0.8)) * 0.4 * pn;
-    if (dead) { // kicking and clawing at the sand
-      tp.lHip[0] -= Math.sin(w * 1.2) * 0.7 * pn; tp.rHip[0] += Math.sin(w * 1.2 + 0.8) * 0.7 * pn;
-      tp.lKn[0] += Math.abs(Math.sin(w * 1.2)) * 0.6 * pn; tp.rKn[0] += Math.abs(Math.sin(w * 1.2 + 0.8)) * 0.6 * pn;
-      tp.rSh[0] += Math.sin(w * 0.9) * 0.8 * pn; tp.rEl[0] -= Math.abs(Math.sin(w * 1.4)) * 0.8 * pn;
-      hero.root.rotation.z = Math.sin(w * 0.6) * 0.18 * pn;
+    if (dead) { // kicking and clawing at the sand, once he is down on it
+      const kn = pn * toppled(P.t, DIE_T, 0.3) ** 2;
+      tp.lHip[0] -= Math.sin(w * 1.2) * 0.7 * kn; tp.rHip[0] += Math.sin(w * 1.2 + 0.8) * 0.7 * kn;
+      tp.lKn[0] += Math.abs(Math.sin(w * 1.2)) * 0.6 * kn; tp.rKn[0] += Math.abs(Math.sin(w * 1.2 + 0.8)) * 0.6 * kn;
+      tp.rSh[0] += Math.sin(w * 0.9) * 0.8 * kn; tp.rEl[0] -= Math.abs(Math.sin(w * 1.4)) * 0.8 * kn;
+      hero.root.rotation.z = Math.sin(w * 0.6) * 0.18 * kn;
     } else tp.hy -= 0.05 * pn;
     k = Math.max(k, 14 * pn);
     P.pain = Math.max(0, P.pain - dt * (dead ? 0.5 : 1.1));
@@ -3708,11 +3717,10 @@ function onBeastDeath() {
 let bestRound = 0; try { bestRound = +localStorage.getItem('arena-best') || 0; } catch (e) { /* storage unavailable */ }
 if (bestRound > 0 && $('titleBest')) $('titleBest').textContent = 'YOUR BEST · ROUND ' + toRoman(bestRound); // on the title card
 function onPlayerDeath() {
-  game.state = 'dead'; game.deadT = 0;
+  game.state = 'dead'; game.deadT = 0; // (the thud comes when he hits the ground: fallBack)
   const prevBest = bestRound, newBest = game.round > prevBest;
   if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
   const bestTag = newBest ? (prevBest ? ` · <span class="newbest">NEW BEST</span>` : '') : ` · BEST ${toRoman(prevBest)}`;
-  SFX.thud();
   setTimeout(() => {
     showOverlay(`<div class="logo small"><img class="emblem" src="icon-512.png" alt=""></div><h1>YOU HAVE FALLEN</h1><div class="tag">REACHED ROUND ${toRoman(game.round)}${bestTag}</div>
       <p>Watch the eyes: they flare before every strike. Parry the pecks, step back from the charge, then punish the recovery.</p>
