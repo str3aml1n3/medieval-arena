@@ -1,7 +1,7 @@
 """Turns the hero's Nano Banana sheets into his 3D shape and textures. Used by build_hero.py; needs numpy, scipy, Pillow.
 
 art/hero/ holds one drawing of him (color.jpg: front, right side and back, all at one scale) and the same sheet as a
-normal map, a depth map and a mask of what is metal. His body is measured from them:
+normal map, a depth map and a mask of what is metal; flank-*.jpg is the side view again with the near arm taken off. His body is measured from them:
 1. the front and back depths are scaled to metres against the outline of the side view (calibrate);
 2. a front and a back surface are solved for, whose slopes follow the normal map, which stay near the depth map, meet at
    his outline and are as thick, row by row, as the side view says (solve);
@@ -151,43 +151,98 @@ def mesh(c, z):
     return v, q, dict(ins=ins[::-1] * S, F=F[::-1], B=B[::-1], right=right, left=left, zs=zs, x=x, y0=c['y'][-1])
 
 
-def views(p, n, see, link, body):
-    """How much each view (front, back, his right, his left) has to say about each vertex: what faces it and is not hidden
-    from it, evened out over the surface so that one view gives way to the next along a clean line."""
+def cloth(col, met):
+    """What each pixel of a drawing is made of, as far as his head and shoulders need it: 0 something else, 1 red wool, 2 steel, 3 hair on the crown."""
+    r, g, b = (nd.gaussian_filter(col[..., k], 2) for k in range(3))
+    red = nd.binary_closing((r > 0.07) & (r > 2.3 * g) & (np.abs(g - b) < 0.45 * r) & (b > 0.55 * g), iterations=4)
+    steel = nd.binary_opening(nd.binary_closing(nd.gaussian_filter(met, 2) > 0.5, iterations=8), iterations=8)  # plates, not rivets
+    hair = r < 0.42; hair[270:] = False  # above the brows
+    return np.where(steel, 2, np.where(nd.binary_opening(red, iterations=4), 1, np.where(nd.binary_opening(hair, iterations=4), 3, 0))).astype(np.uint8)
+
+
+class Drawings:
+    """The sheets at full size. On a sheet, `side` is his right side as drawn, `flank` the same with the arm taken off."""
+    def __init__(self):
+        load = lambda c, n, m: (sheet(c, small=False) / 255, sheet(n, small=False) / 127.5 - 1, sheet(m, 'L', small=False) / 255)
+        self.full, self.flank = load('color', 'normal', 'metal'), load('flank-color', 'flank-normal', 'flank-metal'); self.near = {}
+        depth = sheet('depth', 'L', small=False)[:1100] > 30
+        for name, im, cut in (('front', self.full, (0, 2100)), ('side', self.full, (2200, 3300)), ('back', self.full, (3400, 5440)), ('flank', self.flank, (0, 1100))):
+            rows = slice(0, 1100)  # head to chest
+            kind = cloth(im[0][rows, cut[0]:cut[1]], im[2][rows, cut[0]:cut[1]]); body = depth[:, 2200:3300] if name == 'flank' else depth[:, cut[0]:cut[1]]
+            # for each kind, the nearest pixel that is safely of that kind
+            ok = [nd.binary_erosion((kind == k) & body, iterations=5) for k in range(4)]
+            self.near[name] = (cut[0], kind, [nd.distance_transform_edt(~m, return_distances=False, return_indices=True).astype(np.int16) if m.any() else None for m in ok])
+
+    def kind(self, name, r, c):
+        x0, kind, _ = self.near[name]; r, c = np.round(r).astype(int), np.round(c).astype(int) - x0; ok = (r < kind.shape[0]) & (c >= 0) & (c < kind.shape[1])
+        return np.where(ok, kind[np.clip(r, 0, kind.shape[0] - 1), np.clip(c, 0, kind.shape[1] - 1)], 0)
+
+    def snap(self, name, r, c, kind):
+        """Moves each place (r, c) that shows the wrong stuff to the nearest one that shows the right stuff."""
+        x0, have, near = self.near[name]; r, c = r.copy(), c.copy(); i, j = np.round(r).astype(int), np.round(c).astype(int) - x0
+        ok = (i >= 0) & (i < have.shape[0]) & (j >= 0) & (j < have.shape[1]) & (kind >= 0)
+        for k in range(4):
+            m = np.flatnonzero(ok & (kind == k)); q = near[k][:, i[m], j[m]]; r[m] += q[0] - i[m]; c[m] += q[1] - j[m]
+        return r, c
+
+
+def zcol(p):
+    return SIDE[0] - 4 * STEP + (SIDE[1] // STEP + 9 - SIDE[0] // STEP) / 2 * STEP + p[:, 2] / PX
+
+
+def views(p, n, see, link, trunk, draw):
+    """For each vertex: how much each view (front, back, his right, his left) has to say about it, whether his side is to be
+    taken from the drawing without the arm, and what it is made of about the shoulders. What faces a view and is not hidden
+    from it counts, evened out over the surface so that one view gives way to the next along a clean line."""
     A = sp.coo_matrix((np.ones(len(link) * 2), (np.r_[link[:, 0], link[:, 1]], np.r_[link[:, 1], link[:, 0]])), shape=(len(p),) * 2).tocsr()
     A = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
-    for _ in range(6):
-        n = 0.4 * n + 0.6 * (A @ n)
-    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); at = lambda o, a, m: np.clip(np.round((a - o) / S).astype(int), 0, m - 1)
+
+    def even(a, turns):
+        for _ in range(turns):
+            a = 0.4 * a + 0.6 * (A @ a)
+        return a
+    n = even(n, 6); n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); at = lambda o, a, m: np.clip(np.round((a - o) / S).astype(int), 0, m - 1)
     iy, iz = at(see['y0'], p[:, 1], len(see['F'])), at(see['zs'][0], p[:, 2], len(see['zs']))
-    # the arm hangs before his flank in the side view, so there the flank is taken from the front and back
-    clear = ~(body & (np.abs(p[:, 0]) < 0.235) & (p[:, 1] > 0.90) & (p[:, 1] < 1.50))
-    # behind the elbow and forearm nothing is hidden, but the inside of an arm or leg is
-    side = lambda k, sg: (np.nan_to_num(np.abs(p[:, 0] - see[k][iy, iz]), nan=1) < 0.03) & clear & (p[:, 0] * sg > 0)
-    w = np.stack([np.clip(n[:, 2], 0.03, 1), np.clip(-n[:, 2], 0.03, 1), 0.85 * np.clip(-n[:, 0], 0, 1) * side('right', -1), 0.85 * np.clip(n[:, 0], 0, 1) * side('left', 1)], 1)
-    for _ in range(10):
-        w = 0.4 * w + 0.6 * (A @ w)
-    return w
+    seen = lambda k, sg: (np.nan_to_num(np.abs(p[:, 0] - see[k][iy, iz]), nan=1) < 0.03) & (p[:, 0] * sg > 0)
+    side = {-1: seen('right', -1), 1: seen('left', 1)}
+    weigh = lambda: np.stack([np.clip(n[:, 2], 0.03, 1), np.clip(-n[:, 2], 0.03, 1), 0.85 * np.clip(-n[:, 0], 0, 1) * side[-1], 0.85 * np.clip(n[:, 0], 0, 1) * side[1]], 1)
+    # first what it is made of: a vote of the views, evened out, so that a stray patch of the wrong stuff is outvoted
+    w = even(weigh(), 10) ** 6; row = SOLE - p[:, 1] / PX; z = zcol(p); vote = np.zeros((len(p), 4))
+    for k, (name, c) in enumerate((('front', FRONT + p[:, 0] / PX), ('back', BACK - p[:, 0] / PX), ('side', z), ('side', z))):
+        vote[np.arange(len(p)), draw.kind(name, row, c)] += w[:, k]
+    vote /= np.maximum(vote.sum(1, keepdims=True), 1e-12)
+    # beside his neck, clear of the beard and inside the shoulder plates, there is nothing but the rolled hood
+    x = np.abs(p[:, 0]); roll = trunk & (x > 0.088) & (p[:, 1] < 1.63) & (p[:, 1] > np.where(x < 0.135, 1.54, 1.585)); vote[roll] = 0, 1, 0, 0
+    vote[(p[:, 1] > 1.80) & (n[:, 1] > 0.4)] = 0, 0, 0, 1  # and on top of his head nothing but hair
+    kind = even(vote, 14)
+    # with the arm off his whole flank shows, down to the belts, whatever the arm hides in the mesh
+    trunk = trunk & (kind.argmax(1) != 2); open_ = trunk & (np.abs(p[:, 0]) > 0.10) & (p[:, 1] > 0.66) & (p[:, 1] < 1.52)
+    for sg in side:
+        side[sg] = side[sg] | (open_ & (p[:, 0] * sg > 0))
+    return even(weigh(), 10), even(trunk.astype(float), 2), np.where((p[:, 1] > 1.45)[:, None], kind, -1)
 
 
-def project(p, n, w, see):
-    """Colour (0..1, sRGB), normal (his space) and metal at points p that face n, blended from the views by w (see views)."""
-    col, nor, met = sheet('color', small=False) / 255, sheet('normal', small=False) / 127.5 - 1, sheet('metal', 'L', small=False) / 255
-    row = SOLE - p[:, 1] / PX; gy, gx = (p[:, 1] - see['y0']) / S, (p[:, 0] - see['x'][0]) / S
-    zcol = SIDE[0] - 4 * STEP + (SIDE[1] // STEP + 9 - SIDE[0] // STEP) / 2 * STEP + p[:, 2] / PX
+def project(p, n, w, bare, kind, see, draw):
+    """Colour (0..1, sRGB), normal (his space) and metal at points p that face n, blended from the views (see views)."""
+    row = SOLE - p[:, 1] / PX; gy, gx = (p[:, 1] - see['y0']) / S, (p[:, 0] - see['x'][0]) / S; z = zcol(p)
     grid = lambda a: nd.map_coordinates(a, [gy, gx], order=1, mode='nearest')
     # Walls that front and back only see edge on would be drawn out into streaks. There the drawing is folded round the
     # outline instead: a point as deep behind the front as 3 cm shows what the drawing has 3 cm inside the outline.
     dy, dx = np.gradient(nd.gaussian_filter(see['ins'], 3), S); ins, dx, dy = grid(see['ins']), grid(dx), grid(dy); k = np.maximum(np.hypot(dx, dy), 0.3); dx, dy = dx / k, dy / k
     mid = grid(nd.gaussian_filter(np.nan_to_num((see['F'] + see['B']) / 2), 2)); t = np.clip((0.75 - np.abs(n[:, 2])) / 0.45, 0, 1); t = t * t * (3 - 2 * t) * np.clip((0.06 - ins) / 0.03, 0, 1)
     push = np.clip(0.007 + np.minimum(np.abs(p[:, 2] - mid), 0.06) - ins, 0, 0.06) * t + np.clip(0.007 - ins, 0, 0.02) * (1 - t); px, py = push * dx / PX, push * dy / PX
-    look = [(row - py, FRONT + p[:, 0] / PX + px, lambda q: q), (row - py, BACK - p[:, 0] / PX - px, lambda q: q * [-1, 1, -1]),
-            (row, zcol, lambda q: np.stack([-q[:, 2], q[:, 1], q[:, 0]], 1)), (row, zcol, lambda q: np.stack([q[:, 2], q[:, 1], q[:, 0]], 1))]  # his left is the right, mirrored
-    C, N, M = np.zeros((len(p), 3)), np.zeros((len(p), 3)), np.zeros(len(p)); w = np.maximum(w, 0) ** 6 + 1e-12; w[:, 2:] -= 1e-12; w /= w.sum(1, keepdims=True)
-    for k, (r, c, turn) in enumerate(look):
-        at = [np.clip(r, 0, col.shape[0] - 1), np.clip(c, 0, col.shape[1] - 1)]; pick = lambda a: nd.map_coordinates(a, at, order=1); u = w[:, k]
-        q = turn(np.stack([pick(nor[..., i]) for i in range(3)], 1))
+    # only what no view sees well can have come out as the wrong stuff
+    kind = np.where((kind.min(1) < 0) | (np.maximum(np.abs(n[:, 2]), np.abs(n[:, 0])) > 0.8) & (np.abs(p[:, 0]) > 0.135), -1, kind.argmax(1)); right, left = (lambda q: np.stack([-q[:, 2], q[:, 1], q[:, 0]], 1)), (lambda q: np.stack([q[:, 2], q[:, 1], q[:, 0]], 1))
+    w = np.maximum(w, 0) ** 6 + 1e-12; w[:, 2:] -= 1e-12; w /= w.sum(1, keepdims=True); off = (bare > 0.5)[:, None]
+    # his left is the right, mirrored
+    look = [('front', row - py, FRONT + p[:, 0] / PX + px, lambda q: q, w[:, :1]), ('back', row - py, BACK - p[:, 0] / PX - px, lambda q: q * [-1, 1, -1], w[:, 1:2]),
+            ('side', row, z, right, w[:, 2:3] * ~off), ('side', row, z, left, w[:, 3:] * ~off), ('flank', row, z - 2200, right, w[:, 2:3] * off), ('flank', row, z - 2200, left, w[:, 3:] * off)]
+    C, N, M = np.zeros((len(p), 3)), np.zeros((len(p), 3)), np.zeros(len(p))
+    for k, (name, r, c, turn, u) in enumerate(look):
+        m = np.flatnonzero(u[:, 0] > 1e-9); col, nor, met = draw.flank if name == 'flank' else draw.full
+        at = draw.snap(name, r[m], c[m], kind[m]); at = [np.clip(at[0], 0, col.shape[0] - 1), np.clip(at[1], 0, col.shape[1] - 1)]
+        pick = lambda a: nd.map_coordinates(a, at, order=1); q = turn(np.stack([pick(nor[..., i]) for i in range(3)], 1))
         if k < 2:  # folded, or seen edge on, the drawn slope says nothing about this wall: keep the mesh's own
-            q = q * (1 - t[:, None]) + n * t[:, None]
-        C += u[:, None] * np.stack([pick(col[..., i]) for i in range(3)], 1); N += u[:, None] * q; M += u * pick(met)
+            q = q * (1 - t[m, None]) + n[m] * t[m, None]
+        C[m] += u[m] * np.stack([pick(col[..., i]) for i in range(3)], 1); N[m] += u[m] * q; M[m] += u[m, 0] * pick(met)
     return C, N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9), M

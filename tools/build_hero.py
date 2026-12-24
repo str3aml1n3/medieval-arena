@@ -284,7 +284,7 @@ def make_body():
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.select_all(action='SELECT')
     bpy.ops.uv.pack_islands(rotate=True, margin=0.0015, margin_method='FRACTION', shape_method='CONCAVE'); bpy.ops.object.mode_set(mode='OBJECT')
     uv = np.empty(nf * 6); me.uv_layers[0].data.foreach_get('uv', uv); uv = uv.reshape(nf, 3, 2)
-    textures(g, tri, uv, me, see, link, W[:, :2].sum(1) > 0.4)
+    textures(g, tri, uv, me, see, link, (W[:, :3].sum(1) > 0.4) & ~((np.abs(g[:, 0]) > 0.235) & (g[:, 1] > 1.1)))
 
     top = np.argsort(-W, 1)[:, :3]; w = np.take_along_axis(W, top, 1); w /= w.sum(1, keepdims=True)
     me.attributes.new('_JOINT', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', top.astype(np.float32).ravel())
@@ -309,7 +309,8 @@ def textures(g, tri, uv, me, see, link, trunk):
     on = T >= 0; t = T[on]; l = L[on][..., None]; print('atlas %.0f %% used' % (100 * on.mean()))
     vn = np.array([p.normal[:] for p in me.vertices]); vn = np.stack([vn[:, 0], vn[:, 2], -vn[:, 1]], 1)
     P = (g[tri[t]] * l).sum(1); N = (vn[tri[t]] * l).sum(1); N /= np.linalg.norm(N, axis=1, keepdims=True)
-    col, nor, met = maps.project(P, N, (maps.views(g, vn, see, link, trunk)[tri[t]] * l).sum(1), see)
+    draw = maps.Drawings(); say = [(a[tri[t]] * (l if a.ndim > 1 else l[..., 0])).sum(1) for a in maps.views(g, vn, see, link, trunk, draw)]
+    col, nor, met = maps.project(P, N, *say, see, draw)
     # the fine normal, relative to the mesh: along the atlas's own right and up, as the game's shader will rebuild it
     e1, e2 = g[tri[:, 1]] - g[tri[:, 0]], g[tri[:, 2]] - g[tri[:, 0]]; d1, d2 = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]; det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]; det = np.where(np.abs(det) < 1e-12, 1e-12, det)[:, None]
     unit = lambda a: a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-9)
