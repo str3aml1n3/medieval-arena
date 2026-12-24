@@ -3173,6 +3173,9 @@ function hitPlayer(e, dmg, heavy) {
     P.st = 0; SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
     guardBroken = true;
   }
+  // a moment of mercy after a hit: until he has his feet again and a beat to answer, another bird can't cut in, or a
+  // pack would hold him reeling with nothing to press. A raised guard still parries (above), and can still be broken.
+  if (time < P.mercyT && !guardBroken) return false;
   P.hp -= dmg;
   const hp = P.pos.clone().add(new V3(0, 1.35, 0));
   popText(hp, String(dmg), 'player');
@@ -3189,7 +3192,7 @@ function hitPlayer(e, dmg, heavy) {
     return true;
   }
   SFX.hurt(heavy);
-  P.state = 'hurt'; P.t = 0; P.stunDur = heavy ? 0.75 : 0.36; P.hurtBack = !facing; // hit from behind: pitched forward
+  P.state = 'hurt'; P.t = 0; P.stunDur = heavy ? 0.75 : 0.36; P.mercyT = time + P.stunDur + 0.3; P.hurtBack = !facing; // hit from behind: pitched forward
   P.vel.copy(dir).multiplyScalar(heavy ? 7.5 : 3);
   return true;
 }
