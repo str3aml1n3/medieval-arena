@@ -3681,15 +3681,20 @@ function separate() {
 }
 
 // ============================================================ rounds
-const game = { state: 'title', round: 0, betweenT: 0, deadT: 0 };
+const game = { state: 'title', round: 0, betweenT: 0, deadT: 0, msgT: 0, victoryT: 0 };
 const $ = id => document.getElementById(id);
 function showMsg(text, sub = '', dur = 2.2) {
   $('msg').textContent = text; $('msg').style.opacity = 1;
   $('sub').textContent = sub; $('sub').style.opacity = sub ? 1 : 0;
-  clearTimeout(showMsg.t); showMsg.t = setTimeout(() => { $('msg').style.opacity = 0; $('sub').style.opacity = 0; }, dur * 1000);
+  game.msgT = dur;
+}
+// the messages run on the game's clock: pausing holds them, and a restart leaves none behind
+function updateMsg(rdt) {
+  if (game.victoryT > 0 && (game.victoryT -= rdt) <= 0 && game.state === 'between') showMsg('VICTORY', 'catch your breath', 3);
+  if (game.msgT > 0 && (game.msgT -= rdt) <= 0) { $('msg').style.opacity = 0; $('sub').style.opacity = 0; }
 }
 function startRound(n) {
-  game.round = n; game.state = 'play';
+  game.round = n; game.state = 'play'; game.victoryT = 0;
   for (const e of beasts) e.dispose();
   beasts.length = 0; lockTarget = null; // a restart clears living birds away: don't stay locked on to one that is gone
   // Rounds alternate: odd rounds bring a pack of plain Thornbeaks, one more each time (1, 2, 3, 4 at most), slowly
@@ -3710,7 +3715,7 @@ function onBeastDeath() {
     // the breather heals: the same 45% as ever, but it flows back into the bar over the pause instead of landing at
     // the next gong, so "catch your breath" is something you see
     game.healLeft = Math.min(P.maxHp - P.hp, P.maxHp * 0.45);
-    setTimeout(() => showMsg('VICTORY', 'catch your breath', 3), 600);
+    game.victoryT = 0.6;
   }
 }
 // the furthest round ever reached, kept in this browser: the game-over card shows it, and marks a new one
@@ -4584,7 +4589,7 @@ function tick(rdt) {
   fxAdd.update(dt); fxNorm.update(dt); trail.update(dt);
   updateCamera(rdt);
   sky.position.copy(camera.position);
-  updateHUD(rdt); updatePops(rdt);
+  updateHUD(rdt); updatePops(rdt); updateMsg(rdt);
 }
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
