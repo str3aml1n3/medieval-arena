@@ -94,6 +94,8 @@ wind-up. Each round raises HP, damage (`dmgMul`), aggression (`aggr`) and the nu
 - **Combo breaker:** after three quick hits it may leap back out of the chain.
 - **Packs take turns:** at most two birds press the attack at once (`PACK_ATTACKERS`), only one of them with a charge;
   the rest circle until there is room.
+- **Mercy:** after a hit that leaves the hero reeling, no other hit lands until 0.3 s after he is back in control
+  (`P.mercyT`), so a pack can't chain him. A raised guard still parries in that time, and can still be broken.
 - **Hyper-armour:** a charging beast doesn't flinch from normal blows.
 - **From behind:** a cut landing in the beast's back half does 1.35× damage, always staggers it, and gets past both the
   hyper-armour and the combo breaker.
