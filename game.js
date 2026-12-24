@@ -1,5 +1,5 @@
 // Medieval Arena — an original third-person arena duel.
-// Geometry, textures and sounds are generated procedurally at runtime, except the models and the hero's normal maps.
+// Geometry, textures and sounds are generated procedurally at runtime, except the models and the hero's and the Thornbeak's textures.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -2319,7 +2319,7 @@ const COMBO = ['chop', 'rl', 'lr', 'spin', 'wave', 'heavy'];
 const easeIn = t => t * t, easeOut = t => 1 - (1 - t) * (1 - t);
 
 const hero = buildHero();
-// ---- surface detail for the hero's leather and hair, and the Thornbeak, which has no texture coordinates: projected
+// ---- surface detail for the hero's leather and hair, and the stand-in Thornbeak, which has no texture coordinates: projected
 // from three sides (triplanar, in the part's own space) and blended by the surface's facing. It tints the colour (a
 // grey texture: 0.5 = no change) and bumps the normal from the texture's slope, so grain and strands catch the light.
 function detailTex(draw) {
@@ -2606,6 +2606,14 @@ async function loadHeroTextures() {
 // The hero's body is one piece that bends at the joints. Each vertex follows up to three of them, numbered as in
 // tools/build_hero.py (_JOINT, _WEIGHT). It was drawn with the arms held out: `bind` says how far each joint is turned then.
 const BODY_JOINTS = ['Hips', 'Spine', 'Neck', 'ShoulderL', 'ElbowL', 'HandL', 'ShoulderR', 'ElbowR', 'HandR', 'HipL', 'KneeL', 'HipR', 'KneeR'];
+// a model's geometry with the joints and weights its build script wrote, as three.js wants them
+function skinGeometry(geometry) {
+  const { _joint: J, _weight: W } = geometry.attributes, n = J.count, idx = new Uint8Array(n * 4), w = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { idx[i * 4 + k] = Math.round(J.getComponent(i, k)); w[i * 4 + k] = W.getComponent(i, k); }
+  const g = geometry.clone(); g.deleteAttribute('_joint'); g.deleteAttribute('_weight');
+  g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(idx, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
+  return g;
+}
 function bendBody(model, f) {
   const bones = BODY_JOINTS.map(f), parts = [];
   f('Body').traverse(o => { if (o.isMesh) parts.push(o); });
@@ -2613,10 +2621,7 @@ function bendBody(model, f) {
   model.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones, bones.map(b => b.matrixWorld.clone().invert()));
   for (const o of parts) {
-    const { _joint: J, _weight: W } = o.geometry.attributes, n = J.count, idx = new Uint8Array(n * 4), w = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { idx[i * 4 + k] = Math.round(J.getComponent(i, k)); w[i * 4 + k] = W.getComponent(i, k); }
-    const g = o.geometry.clone(); g.deleteAttribute('_joint'); g.deleteAttribute('_weight');
-    g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(idx, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
+    const g = skinGeometry(o.geometry);
     const m = new THREE.SkinnedMesh(g, o.material); m.name = o.name + 'Skinned'; m.castShadow = m.receiveShadow = true;
     m.frustumCulled = false; // its bounds are those of the rest pose
     model.add(m); m.bind(skeleton, o.matrixWorld); o.removeFromParent();
@@ -2685,7 +2690,7 @@ const PALETTES = [
   { plume: 0x1d1a1c, rust: 0x8e1c18, belly: 0x5a3a30, name: 'BLOODCREST THORNBEAK' },
 ];
 // glossy, oily plumage with a cold blue sheen; lacquered beak, thorns and talons
-// ---- the Thornbeak's surfaces: procedural detail textures, projected from three sides like the hero's (no UVs)
+// ---- the stand-in Thornbeak's surfaces: procedural detail textures, projected from three sides like the hero's (no UVs)
 // feathers: overlapping vanes in staggered rows, each with a central shaft and fine barbs angled off it
 const featherTex = detailTex((x, s) => {
   x.fillStyle = 'rgb(96,96,96)'; x.fillRect(0, 0, s, s);
@@ -2723,8 +2728,8 @@ function rimHighlight(mat) {
   };
   return mat;
 }
-function beastMaterials(pal, vc) {
-  const o = { vertexColors: vc };
+function beastMaterials(pal) {
+  const o = {};
   const T = (m, tex, sc, bump, str, rv) => triplanarDetail(m, tex, sc, bump, str, rv);
   return {
     // matte, dusty feathers: only a faint, warm sheen at grazing angles, no lacquer
@@ -2737,31 +2742,53 @@ function beastMaterials(pal, vc) {
     eye: std(0x221100, 0.4, 0, { emissive: 0xffa21a, emissiveIntensity: 2.4 }),
   };
 }
-// The Blender-built model (tools/build_thornbeak.py → models/thornbeak.glb). Its named joints are
-// driven by the same procedural animation as before; falls back to the primitive model if it fails to load.
+// The model measured from its Nano Banana drawings (tools/build_thornbeak.py → models/thornbeak.glb): one skinned mesh on
+// named joints, which the procedural animation drives. It was drawn standing, so each joint carries `bind`, its turn about
+// X in that pose. Falls back to the primitive model if it fails to load.
 let beastTemplate = null;
+const BEAST_JOINTS = ['Body', 'Neck1', 'Neck2', 'Head', 'Jaw', 'Tail', 'HipL', 'KneeL', 'AnkleL', 'HipR', 'KneeR', 'AnkleR'];
+// colours of each kind (in the order of PALETTES), fine normals and roughness, shared by every bird; one that fails to
+// load is left out, and that surface is just plainer
+async function loadBeast() {
+  const N = {}, loader = new THREE.TextureLoader();
+  const [glb] = await Promise.all([new GLTFLoader().loadAsync('models/thornbeak.glb'), ...['color', 'ashen', 'bloodcrest', 'normal', 'rough'].map(async n => {
+    try {
+      const t = await loader.loadAsync(`textures/thornbeak-${n}.jpg`); t.anisotropy = 8; t.flipY = false; N[n] = t;
+      if (n !== 'normal' && n !== 'rough') t.colorSpace = THREE.SRGBColorSpace;
+    } catch (e) { console.warn(`thornbeak-${n}.jpg failed to load`, e); }
+  })]);
+  const model = glb.scene, skin = model.getObjectByName('Skin'), bones = BEAST_JOINTS.map(n => model.getObjectByName(n));
+  for (const b of bones) b.rotation.x = b.userData.bind;
+  model.updateMatrixWorld(true);
+  const inverses = bones.map(b => b.matrixWorld.clone().invert()), geometry = skinGeometry(skin.geometry);
+  for (const b of bones) b.rotation.x = 0;
+  skin.removeFromParent();
+  return { model, geometry, inverses, maps: [N.color, N.ashen || N.color, N.bloodcrest || N.color], normal: N.normal, rough: N.rough };
+}
 function buildBeast(scale, pal, build = [1, 1]) {
   if (!beastTemplate) return buildBeastPrimitive(scale, pal);
-  const M = beastMaterials(pal, true);
-  const root = new THREE.Group();
-  const model = beastTemplate.clone(true);
-  root.add(model);
+  const T = beastTemplate, root = new THREE.Group(), model = T.model.clone(true); root.add(model);
   const f = n => model.getObjectByName(n);
+  const M = {
+    skin: rimHighlight(std(0xffffff, T.rough ? 1 : 0.85, 0, { vertexColors: true, map: T.maps[PALETTES.indexOf(pal)] || null, roughnessMap: T.rough || null, envMapIntensity: 0.45,
+      ...(T.normal ? { normalMap: T.normal, normalScale: new THREE.Vector2(1.2, -1.2) } : {}) })), // glTF's texture coordinates run downward
+    eye: std(0x8a4a08, 0.3, 0, { emissive: 0xff8a10, emissiveIntensity: 0.8 }),
+    pupil: std(0x080503, 0.25, 0),
+  };
+  const skin = new THREE.SkinnedMesh(T.geometry, M.skin); skin.castShadow = skin.receiveShadow = true;
+  skin.frustumCulled = false; // its bounds are those of the drawn pose
+  model.add(skin); skin.bind(new THREE.Skeleton(BEAST_JOINTS.map(f), T.inverses), new THREE.Matrix4());
+  f('Eyes').material = M.eye; f('Pupils').material = M.pupil;
   const r = {
-    root, M, body: f('Body'), n1: f('Neck1'), n2: f('Neck2'), head: f('Head'), jaw: f('Jaw'), tail: f('Tail'),
+    root, M, skin, body: f('Body'), n1: f('Neck1'), n2: f('Neck2'), head: f('Head'), jaw: f('Jaw'), tail: f('Tail'),
     lHip: f('HipL'), lKn: f('KneeL'), lAn: f('AnkleL'), rHip: f('HipR'), rKn: f('KneeR'), rAn: f('AnkleR'),
   };
-  model.traverse(o => {
-    if (!o.isMesh) return;
-    o.material = M[(o.material.name || '').toLowerCase()] || M.plume;
-    o.castShadow = true; o.receiveShadow = true;
-  });
   root.scale.set(scale * build[0], scale * build[1], scale * build[0]);
-  r.flashMats = [M.plume, M.rust, M.belly];
+  r.flashMats = [M.skin]; r.glow = 0.8; r.flash = 0.45; r.lie = 0.44;
   return r;
 }
 function buildBeastPrimitive(scale, pal) {
-  const M = beastMaterials(pal, false);
+  const M = beastMaterials(pal);
   const root = new THREE.Group();
   const r = { root, M };
   const body = new THREE.Group(); body.position.y = 1.2; root.add(body); r.body = body;
@@ -3048,16 +3075,16 @@ class Beast {
     set(R.rHip, T.rh, 0, 0); set(R.rKn, T.rk, 0, 0); set(R.rAn, T.ra, 0, 0);
     R.root.position.copy(this.pos); R.root.position.y = groundH(this.pos.x, this.pos.z);
     R.root.rotation.y = this.yaw;
-    if (st === 'dead') { R.root.rotation.z = damp(R.root.rotation.z, this.dieRoll, 4, dt); R.root.position.y = groundH(this.pos.x, this.pos.z) + 0.55 * this.s; }
-    const f = this.flash > 0 ? this.flash / 0.12 : 0;
+    if (st === 'dead') { R.root.rotation.z = damp(R.root.rotation.z, this.dieRoll, 4, dt); R.root.position.y = groundH(this.pos.x, this.pos.z) + (R.lie || 0.55) * this.s; }
+    const f = this.flash > 0 ? this.flash / 0.12 * (R.flash || 1) : 0;
     // focus highlight (as in medieval-sim): the locked beast glows a soft, breathing gold; the one you'd lock next, fainter
     this.hlv = damp(this.hlv || 0, this.hl || 0, 10, dt);
     const h = this.hlv * (0.7 + 0.3 * Math.sin(time * 6));
     for (const m of R.flashMats) { m.emissive.setRGB(0.6 * f, 0.08 * f, 0.04 * f); if (m.userData.hl) m.userData.hl.value = h; } // hit flash; lock-on rim
     const tele = st === 'lungeWind' || st === 'peckWind' ? 1 : 0;
-    R.M.eye.emissiveIntensity = damp(R.M.eye.emissiveIntensity, st === 'dead' ? 0 : 2.4 + tele * 5, 10, dt);
+    R.M.eye.emissiveIntensity = damp(R.M.eye.emissiveIntensity, st === 'dead' ? 0 : (R.glow || 2.4) + tele * (R.glow ? 1.6 : 5), 10, dt);
   }
-  dispose() { scene.remove(this.rig.root); }
+  dispose() { scene.remove(this.rig.root); this.rig.skin?.skeleton.dispose(); }
 }
 
 // ============================================================ combat glue
@@ -4402,7 +4429,7 @@ async function preload() {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
       scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, tex)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
     } catch (e) { console.warn('hero.glb failed to load, using primitive hero', e); }
-    try { beastTemplate = (await new GLTFLoader().loadAsync('models/thornbeak.glb')).scene; }
+    try { beastTemplate = await loadBeast(); for (const t of beastTemplate.maps) if (t) renderer.initTexture(t); } // no hitch when the next kind walks in
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
   });
   await step('SUMMONING THE BEAST…', 35, () => {
