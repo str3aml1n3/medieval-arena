@@ -3188,7 +3188,10 @@ let vignetteA = 0;
 // nearest first (score = distance × (2.2 − facing)). A quick flick of the mouse switches to the next beast on that side.
 const LOCK_RANGE = 30; // the whole arena, gate included: holding the action key finds the bird from anywhere
 let lockTarget = null, flickX = 0, flickCd = 0;
-const lockable = e => e && !e.dead && Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z) < LOCK_RANGE;
+// a bird still waiting behind the gate counts only while no other is in the arena, or the hero would turn his back on the
+// one attacking him
+const lockable = e => e && !e.dead && Math.hypot(e.pos.x - P.pos.x, e.pos.z - P.pos.z) < LOCK_RANGE
+  && (e.state !== 'wait' || !beasts.some(o => !o.dead && o.state !== 'wait'));
 function acquireLock() {
   let best = null, bs = 1e9;
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
