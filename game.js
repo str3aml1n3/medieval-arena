@@ -3095,7 +3095,12 @@ class Beast {
     set(R.rHip, T.rh, 0, 0); set(R.rKn, T.rk, 0, 0); set(R.rAn, T.ra, 0, 0);
     R.root.position.copy(this.pos); R.root.position.y = groundH(this.pos.x, this.pos.z);
     R.root.rotation.y = this.yaw;
-    if (st === 'dead') { R.root.rotation.z = damp(R.root.rotation.z, this.dieRoll, 4, dt); R.root.position.y = groundH(this.pos.x, this.pos.z) + (R.lie || 0.55) * this.s; }
+    if (st === 'dead') {
+      R.root.rotation.z = damp(R.root.rotation.z, this.dieRoll, 4, dt);
+      // the fallen sink into the arena floor at the end of the breather, instead of blinking out at the next gong
+      const sink = game.state === 'between' ? clamp(1 - game.betweenT / 1.5, 0, 1) : 0;
+      R.root.position.y = groundH(this.pos.x, this.pos.z) + ((R.lie || 0.55) - 1.6 * sink * sink) * this.s;
+    }
     const f = this.flash > 0 ? this.flash / 0.12 * (R.flash || 1) : 0;
     // focus highlight (as in medieval-sim): the locked beast glows a soft, breathing gold; the one you'd lock next, fainter
     this.hlv = damp(this.hlv || 0, this.hl || 0, 10, dt);
