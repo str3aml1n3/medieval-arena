@@ -44,6 +44,7 @@ There are two desktop schemes; switch between them in the pause menu (Esc → Co
 | RMB / K (hold) | parry |
 | Space | jump; step back when locked on; get up when knocked down; held with A / D: strafe |
 | Tab | lock-on (on by itself while the sword is out) |
+| Enter | on the title, game-over and pause screens: start, fight again, resume |
 | Mouse flick | switch the locked-on beast |
 
 **Gothic** uses the action key, as in medieval-sim: hold left mouse or E to draw the sword and lock onto the nearest beast; clicking it never strikes. While you hold it the movement keys fight instead of walking: W strikes and, pressed again as the blade glints, runs the combo (chop, cross-cuts, turn-around, weave, heavy); A and D cut to the left and right at any point in it; S guards. A strike pressed while the sword is still coming out follows the draw.

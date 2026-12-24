@@ -3664,7 +3664,7 @@ function onPlayerDeath() {
   setTimeout(() => {
     showOverlay(`<div class="logo small"><img class="emblem" src="icon-512.png" alt=""></div><h1>YOU HAVE FALLEN</h1><div class="tag">REACHED ROUND ${toRoman(game.round)}${bestTag}</div>
       <p>Watch the eyes: they flare before every strike. Parry the pecks, step back from the charge, then punish the recovery.</p>
-      <button id="startBtn">FIGHT AGAIN</button>`);
+      <button id="startBtn">FIGHT AGAIN</button><div class="k-desk enter">or press Enter</div>`);
   }, 2200);
 }
 function resetGame() {
@@ -3803,6 +3803,12 @@ addEventListener('beforeunload', e => { if (game.state === 'play' || game.state 
 addEventListener('keydown', e => {
   if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.ctrlKey && game.state !== 'title' && !paused) e.preventDefault(); // Ctrl+S, Ctrl+D… (Ctrl+W can't be stopped)
+  // Enter presses the main button: ENTER THE ARENA, FIGHT AGAIN, or RESUME, unless a control in the menu has the focus
+  if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    if (e.repeat || document.activeElement?.closest?.('button, input, select')) return;
+    if (!$('overlay').classList.contains('hidden')) { e.preventDefault(); begin(); return; }
+    if (paused) { e.preventDefault(); resumeGame(); return; }
+  }
   if (!keys[e.code]) {
     pressed.add(e.code);
     if (e.code === 'KeyE' && !paused && gothic()) actionPress();
