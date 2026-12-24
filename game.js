@@ -2342,7 +2342,7 @@ function blend(a, b, t) {
 }
 const POSE = {
   relaxed: pose({ hy: -0.045, lSh: [0.05, 0, 0.19], rSh: [0.05, 0, -0.19], lEl: [-0.15, 0, 0], rEl: [-0.15, 0, 0] }),
-  stance: pose({ spine: [0.1, 0.22, 0], neck: [0, -0.2, 0], rSh: [-0.55, 0, -0.25], rEl: [-1.0, 0, 0], rHa: [0.45, 0, 0], lSh: [-0.35, 0, 0.28], lEl: [-0.9, 0, 0], lHip: [-0.32, 0, 0.06], lKn: [0.42, 0, 0], rHip: [0.25, 0, -0.08], rKn: [0.35, 0, 0], hy: -0.05 }),
+  stance: pose({ spine: [0.1, 0.22, 0], neck: [0, -0.2, 0], rSh: [-0.55, 0, -0.25], rEl: [-1.0, 0, 0], rHa: [0.45, 0, 0], lSh: [-0.35, 0, 0.28], lEl: [-0.9, 0, 0], lHip: [-0.42, 0, 0.06], lKn: [0.55, 0, 0], rHip: [0.36, 0, -0.08], rKn: [0.12, 0, 0], hy: -0.083 }),
 // the right hand on the hilt at his left hip (chest turned and leaning over it, the left arm out of the way), then the
   // blade coming clear. The reach was fitted to the model: in it the fist closes 2 cm from the hilt.
   draw: pose({ spine: [0.17, 0.95, -0.28], neck: [0.1, -0.7, 0.15], rSh: [-0.94, 1.07, 0.45], rEl: [-0.52, 0, 0], rHa: [0.69, 0.41, 0.6], lSh: [0.2, 0, 0.42], lEl: [-0.5, 0, 0], hy: -0.04 }),
@@ -2364,7 +2364,7 @@ const POSE = {
   spinW: pose({ spine: [0.15, 0.85, 0], neck: [0, -0.5, 0], rSh: [-0.9, 0, 0.7], rEl: [-1.5, 0, 0], rHa: [0.3, 0, 0], lSh: [-0.3, 0, 0.6], lEl: [-0.8, 0, 0], lHip: [-0.5, 0, 0.1], lKn: [0.75, 0, 0], rHip: [0.3, 0, -0.1], rKn: [0.7, 0, 0], hy: -0.2 }),
   spinA: pose({ spine: [0.1, -0.35, 0], neck: [0, 0.3, 0], rSh: [-0.15, 0, -1.5], rEl: [-0.08, 0, 0], rHa: [0.05, 0, 0], lSh: [-0.2, 0, 1.1], lEl: [-0.5, 0, 0], lHip: [-0.35, 0, 0.14], lKn: [0.55, 0, 0], rHip: [0.25, 0, -0.14], rKn: [0.5, 0, 0], hy: -0.14 }),
   spinS: pose({ spine: [0.28, -1.1, 0], neck: [-0.1, 0.95, 0], rSh: [-0.4, 0, -1.45], rEl: [-0.05, 0, 0], rHa: [0.3, 0, 0], lSh: [-0.7, 0, 0.5], lEl: [-0.9, 0, 0], lHip: [-0.75, 0, 0.08], lKn: [0.85, 0, 0], rHip: [0.45, 0, -0.08], rKn: [0.4, 0, 0], hy: -0.2 }),
-  block: pose({ spine: [0.12, 0.15, 0], neck: [-0.05, -0.15, 0], rSh: [-1.25, 0, 0.25], rEl: [-1.25, 0, 0], rHa: [0.65, 1.35, 0], lSh: [-1.0, 0, 0.1], lEl: [-1.4, 0, 0], lHip: [-0.42, 0, 0.06], lKn: [0.55, 0, 0], rHip: [0.32, 0, -0.08], rKn: [0.45, 0, 0], hy: -0.1 }),
+  block: pose({ spine: [0.12, 0.15, 0], neck: [-0.05, -0.15, 0], rSh: [-1.25, 0, 0.25], rEl: [-1.25, 0, 0], rHa: [0.65, 1.35, 0], lSh: [-1.0, 0, 0.1], lEl: [-1.4, 0, 0], lHip: [-0.5, 0, 0.06], lKn: [0.68, 0, 0], rHip: [0.42, 0, -0.08], rKn: [0.1, 0, 0], hy: -0.1 }),
   hurt: pose({ spine: [-0.45, 0, 0.15], neck: [-0.4, 0, 0], rSh: [-0.2, 0, -0.6], rEl: [-0.6, 0, 0], lSh: [-0.1, 0, 0.7], lEl: [-0.4, 0, 0], lHip: [0.2, 0, 0], lKn: [0.4, 0, 0], rHip: [-0.3, 0, 0], rKn: [0.5, 0, 0], hy: -0.08 }),
   jumpUp: pose({ spine: [0.12, 0, 0], neck: [-0.1, 0, 0], rSh: [-0.7, 0, -0.45], rEl: [-0.9, 0, 0], lSh: [-0.6, 0, 0.5], lEl: [-0.8, 0, 0], lHip: [-1.0, 0, 0.05], lKn: [1.4, 0, 0], rHip: [-0.35, 0, -0.05], rKn: [0.7, 0, 0], hy: -0.02 }),
   jumpDown: pose({ spine: [0.05, 0, 0], neck: [0.05, 0, 0], rSh: [-0.35, 0, -0.6], rEl: [-0.6, 0, 0], lSh: [-0.25, 0, 0.65], lEl: [-0.5, 0, 0], lHip: [-0.55, 0, 0.06], lKn: [0.75, 0, 0], rHip: [-0.4, 0, -0.06], rKn: [0.6, 0, 0], hy: 0 }),
@@ -2681,14 +2681,29 @@ function skinGeometry(geometry) {
   g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(idx, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4));
   return g;
 }
+const KNEE_L = BODY_JOINTS.indexOf('KneeL'); // the right knee is two further on
+const ANKLE = { y: 0.125, z: -0.035, sole: 0.08, toe: 0.17, heel: 0.06 }; // where it sits, and how far the sole reaches from it
 function bendBody(model, f) {
   const bones = BODY_JOINTS.map(f), parts = [];
   f('Body').traverse(o => { if (o.isMesh) parts.push(o); });
   for (const b of bones) b.rotation.z = b.userData.bind || 0;
   model.updateMatrixWorld(true);
+  for (const n of ['KneeL', 'KneeR']) { // ankles, which the model doesn't have
+    const knee = f(n), an = new THREE.Object3D(); an.name = n.replace('Knee', 'Ankle');
+    knee.getWorldPosition(an.position); an.position.y = ANKLE.y; an.position.z = ANKLE.z; knee.worldToLocal(an.position);
+    knee.add(an); an.updateWorldMatrix(false, false); bones.push(an);
+  }
   const skeleton = new THREE.Skeleton(bones, bones.map(b => b.matrixWorld.clone().invert()));
+  const at = new V3();
   for (const o of parts) {
-    const g = skinGeometry(o.geometry);
+    const g = skinGeometry(o.geometry), { position: pos, skinIndex: J, skinWeight: W } = g.attributes;
+    // the model's legs end at the knee, so hand the boots below the ankle over to the added joints (the fourth, free slot)
+    for (let i = 0; i < pos.count; i++) for (let k = 0; k < 3; k++) {
+      const a = J.getComponent(i, k) - KNEE_L, w = W.getComponent(i, k);
+      if ((a !== 0 && a !== 2) || !w) continue;
+      const t = smoothstep(ANKLE.y + 0.05, ANKLE.y - 0.03, at.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).y);
+      if (t > 0) { J.setComponent(i, 3, BODY_JOINTS.length + a / 2); W.setComponent(i, 3, w * t); W.setComponent(i, k, w * (1 - t)); }
+    }
     const m = new THREE.SkinnedMesh(g, o.material); m.name = o.name + 'Skinned'; m.castShadow = m.receiveShadow = true;
     m.frustumCulled = false; // its bounds are those of the rest pose
     model.add(m); m.bind(skeleton, o.matrixWorld); o.removeFromParent();
@@ -2715,7 +2730,7 @@ function buildHeroGLB(tpl, tex = {}) {
   const root = new THREE.Group(); root.rotation.order = 'YXZ'; root.add(model);
   const j = { hips: f('Hips'), spine: f('Spine'), neck: f('Neck'), lSh: f('ShoulderL'), lEl: f('ElbowL'), lHa: f('HandL'),
     rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'), lHip: f('HipL'), lKn: f('KneeL'), rHip: f('HipR'), rKn: f('KneeR') };
-  bendBody(model, f);
+  bendBody(model, f); j.lAn = f('AnkleL'); j.rAn = f('AnkleR');
   const sword = f('Sword'), scab = f('Scabbard');
   sword.removeFromParent(); scab.removeFromParent();
   const mk = z => { const o = new THREE.Object3D(); o.position.z = z; sword.add(o); return o; };
@@ -2734,6 +2749,21 @@ function applyHero(p, k, dt) {
     o.rotation.x = damp(o.rotation.x, v[0], k, dt); o.rotation.y = damp(o.rotation.y, v[1], k, dt); o.rotation.z = damp(o.rotation.z, v[2], k, dt);
   }
   hero.j.hips.position.y = damp(hero.j.hips.position.y, 0.98 + p.hy, k, dt);
+}
+// Feet: they point along the shin, but where that would push the toe or the heel into the ground, the ankle gives way.
+const footV = new V3();
+const footTilt = (h, reach) => { const r = Math.hypot(ANKLE.sole, reach); return h >= r ? Math.PI / 2 : Math.max(0, Math.asin(Math.max(0, h) / r) - Math.atan2(ANKLE.sole, reach)); };
+function plantFeet(dt) {
+  if (!hero.j.lAn) return; // the stand-in hero has no ankles
+  for (const an of [hero.j.lAn, hero.j.rAn]) {
+    let turn = 0;
+    if (!isDown()) {
+      an.parent.updateWorldMatrix(true, false); footV.copy(an.position).applyMatrix4(an.parent.matrixWorld);
+      const e = an.parent.matrixWorld.elements, shin = Math.atan2(-e[9], Math.hypot(e[8], e[10])), h = footV.y - groundH(footV.x, footV.z);
+      turn = clamp(clamp(shin, -footTilt(h, ANKLE.heel), footTilt(h, ANKLE.toe)) - shin, -0.7, 0.7);
+    }
+    an.rotation.x = damp(an.rotation.x, turn, 30, dt);
+  }
 }
 // Moves the sword between the hand and the scabbard. With `ease` it starts from where it is and glides to its new place
 // (easeSword), so that drawing and sheathing show no jump.
@@ -3547,6 +3577,7 @@ function updatePlayer(dt) {
     tp.hipR[1] += s * 0.13 * a * dir * fa; tp.hipR[2] += c * 0.03 * a;
     tp.spine[1] -= s * 0.2 * a * dir * fa; tp.spine[2] -= c * 0.035 * a; tp.neck[1] += s * 0.07 * a * dir * fa; tp.neck[2] += c * 0.02 * a;
     tp.hy += (-Math.abs(c) * 0.05 + 0.02) * a;
+    if (P.drawn && P.state === 'idle') tp.hy += 0.02 * gw; // he comes up out of his guard to walk
     tp.spine[0] += (P.drawn ? 0.05 : 0.08) * a + run * 0.13; tp.neck[0] -= run * 0.1;
     if (P.state === 'idle') {
       if (!P.drawn) { // free arms swing opposite the legs, elbows folding as each arm comes forward — pumping when running
@@ -3615,6 +3646,7 @@ function updatePlayer(dt) {
   if (P.state !== 'jump' && P.jy > 0) { P.vy -= 14 * dt; P.jy = Math.max(0, P.jy + P.vy * dt); if (P.jy === 0) P.vy = 0; }
   if (!isDown()) { hero.root.position.y = groundH(P.pos.x, P.pos.z) + P.jy; hero.root.rotation.x = 0; hero.root.rotation.z = 0; }
   hero.root.rotation.y = P.yaw + P.visYaw;
+  plantFeet(dt);
   hero.root.updateMatrixWorld(true);
   if (P.state === 'attack') {
     const { w, a } = P.times;
