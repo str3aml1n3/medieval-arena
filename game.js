@@ -4049,10 +4049,11 @@ const touch = { stick: { x: 0, y: 0, active: false }, parry: false, enabled: fal
     else if (dy > 0) pressed.add('Space');                                 // step back / get up
     else pressed.add('Attack');                                            // swipe up: a strike, like a tap
   }
-  function gestEnd(ts) {
+  function gestEnd(ts, cancelled) {
     clearTimeout(gHold);
     if (gBlock) touch.parry = false;
-    if (!gDone && (!gBlock || ts - gt < 180) && playing()) pressed.add('Attack'); // tap
+    // a tap, unless the phone took the touch away (a back swipe, a notification, a call): nobody meant to strike then
+    if (!cancelled && !gDone && (!gBlock || ts - gt < 180) && playing()) pressed.add('Attack');
     gId = null; ring.className = '';
   }
   pad.addEventListener('touchstart', e => {
@@ -4085,7 +4086,7 @@ const touch = { stick: { x: 0, y: 0, active: false }, parry: false, enabled: fal
     for (const t of e.changedTouches) {
       if (t.identifier === stickId) { stickId = null; stick.classList.remove('on'); Object.assign(touch.stick, { x: 0, y: 0, active: false }); }
       if (t.identifier === lookId) lookId = null;
-      if (t.identifier === gId) gestEnd(e.timeStamp);
+      if (t.identifier === gId) gestEnd(e.timeStamp, e.type === 'touchcancel');
     }
   };
   pad.addEventListener('touchend', end); pad.addEventListener('touchcancel', end);
