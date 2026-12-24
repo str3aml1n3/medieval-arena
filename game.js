@@ -2279,7 +2279,10 @@ function blend(a, b, t) {
 const POSE = {
   relaxed: pose({ hy: -0.045, lSh: [0.05, 0, 0.19], rSh: [0.05, 0, -0.19], lEl: [-0.15, 0, 0], rEl: [-0.15, 0, 0] }),
   stance: pose({ spine: [0.1, 0.22, 0], neck: [0, -0.2, 0], rSh: [-0.55, 0, -0.25], rEl: [-1.0, 0, 0], rHa: [0.45, 0, 0], lSh: [-0.35, 0, 0.28], lEl: [-0.9, 0, 0], lHip: [-0.32, 0, 0.06], lKn: [0.42, 0, 0], rHip: [0.25, 0, -0.08], rKn: [0.35, 0, 0], hy: -0.05 }),
-  draw: pose({ spine: [0.12, 0.45, 0], neck: [0, -0.4, 0], rSh: [-0.6, 0, 0.6], rEl: [-1.0, 0, 0], lSh: [0.1, 0, 0.3], lEl: [-0.4, 0, 0], hy: -0.03 }),
+// the right hand on the hilt at his left hip (chest turned and leaning over it, the left arm out of the way), then the
+  // blade coming clear. The reach was fitted to the model: in it the fist closes 2 cm from the hilt.
+  draw: pose({ spine: [0.17, 0.95, -0.28], neck: [0.1, -0.7, 0.15], rSh: [-0.94, 1.07, 0.45], rEl: [-0.52, 0, 0], rHa: [0.69, 0.41, 0.6], lSh: [0.2, 0, 0.42], lEl: [-0.5, 0, 0], hy: -0.04 }),
+  drawOut: pose({ spine: [0.08, 0.45, -0.08], neck: [0, -0.35, 0.05], rSh: [-1.25, 0.5, 0.1], rEl: [-0.8, 0, 0], rHa: [0.5, 0.2, 0.2], lSh: [0, 0, 0.35], lEl: [-0.7, 0, 0], lHip: [-0.2, 0, 0.04], lKn: [0.25, 0, 0], rHip: [0.15, 0, -0.05], rKn: [0.2, 0, 0], hy: -0.05 }),
   chopW: pose({ spine: [-0.25, 0.15, 0], neck: [0.12, -0.1, 0], rSh: [-2.8, 0, -0.25], rEl: [-1.2, 0, 0], rHa: [0.1, 0, 0], lSh: [-0.6, 0, 0.3], lEl: [-1.0, 0, 0], lHip: [-0.3, 0, 0.06], lKn: [0.3, 0, 0], rHip: [0.3, 0, -0.08], rKn: [0.3, 0, 0], hy: -0.02 }),
   chopS: pose({ spine: [0.5, -0.05, 0], neck: [-0.35, 0, 0], rSh: [-1.05, 0, -0.05], rEl: [-0.1, 0, 0], rHa: [1.05, 0, 0], lSh: [0.4, 0, 0.35], lEl: [-0.5, 0, 0], lHip: [-0.75, 0, 0.06], lKn: [0.75, 0, 0], rHip: [0.45, 0, -0.08], rKn: [0.25, 0, 0], hy: -0.16 }),
   rlW: pose({ spine: [0.05, -1.1, 0], neck: [0, 1.0, 0], rSh: [-0.35, 0, -1.35], rEl: [-0.7, 0, 0], rHa: [0.2, 0, 0], lSh: [-0.8, 0, 0.5], lEl: [-1.0, 0, 0], lHip: [-0.3, 0, 0.06], lKn: [0.35, 0, 0], rHip: [0.3, 0, -0.06], rKn: [0.35, 0, 0], hy: -0.06 }),
@@ -2648,7 +2651,7 @@ function buildHeroGLB(tpl, tex = {}) {
   sword.removeFromParent(); scab.removeFromParent();
   const mk = z => { const o = new THREE.Object3D(); o.position.z = z; sword.add(o); return o; };
   const swordTip = mk(1.05), swordBase = mk(0.2), swordMid = mk(0.6);
-  const sheath = new THREE.Group(); sheath.position.set(0.195, 0.02, -0.03); sheath.rotation.set(2.45, 0, -0.12); j.hips.add(sheath);
+  const sheath = new THREE.Group(); sheath.position.set(0.19, 0.1, 0.1); sheath.rotation.set(2.45, 0, -0.12); j.hips.add(sheath);
   scab.position.set(0, 0, 0); scab.rotation.set(0, 0, 0); sheath.add(scab); sheath.add(sword);
   sword.position.set(0, 0, 0); sword.rotation.set(0, 0, 0);
   return { root, j, sword, swordTip, swordBase, swordMid, sheath, bladeMat: M.metal, grip: new V3(...j.rHa.userData.grip) }; // where the fist closes round the sword
@@ -2663,17 +2666,26 @@ function applyHero(p, k, dt) {
   }
   hero.j.hips.position.y = damp(hero.j.hips.position.y, 0.98 + p.hy, k, dt);
 }
-function setSwordInHand(inHand) {
-  const parent = inHand ? hero.j.rHa : hero.sheath;
+// Moves the sword between the hand and the scabbard. With `ease` it starts from where it is and glides to its new place
+// (easeSword), so that drawing and sheathing show no jump.
+const swordMove = { t: 1, pos: new V3(), rot: new THREE.Quaternion(), home: new V3() }, swordM = new THREE.Matrix4(), swordS = new V3(), noTurn = new THREE.Quaternion();
+function setSwordInHand(inHand, ease = false) {
+  const parent = inHand ? hero.j.rHa : hero.sheath, w = swordMove;
+  if (ease) { hero.root.updateMatrixWorld(true); swordM.copy(parent.matrixWorld).invert().multiply(hero.sword.matrixWorld).decompose(w.pos, w.rot, swordS); }
   parent.add(hero.sword);
-  hero.sword.position.set(0, 0, 0); if (inHand && hero.grip) hero.sword.position.copy(hero.grip); hero.sword.rotation.set(0, 0, 0);
+  w.home.set(0, 0, 0); if (inHand && hero.grip) w.home.copy(hero.grip);
+  w.t = ease ? 0 : 1; easeSword(0);
+}
+function easeSword(dt) {
+  const w = swordMove; w.t = Math.min(1, w.t + dt / 0.2); const e = w.t * w.t * (3 - 2 * w.t);
+  hero.sword.position.lerpVectors(w.pos, w.home, e); hero.sword.quaternion.slerpQuaternions(w.rot, noTurn, e);
 }
 
 const P = {
   pos: new V3(0, 0, 7), yaw: Math.PI, vel: new V3(), hp: 100, maxHp: 100, st: 100, maxSt: 100,
   drawn: false, state: 'idle', t: 0, step: 0, swing: null, swingType: '', times: null, queued: false, failed: false,
   hitSet: new Set(), iframes: 0, stunDur: 0, gait: 0, lastSg: 1, stDelay: 0, swapDone: false, swungSound: false, dodgeDir: new V3(),
-  combo: 0, comboT: 0, ghostHp: 100, gaitW: 0, bank: 0, prevYaw: Math.PI, visYaw: 0, seg: -1, swingId: 0, hurtBack: false, jy: 0, vy: 0, jumpVel: new V3(),
+  combo: 0, comboT: 0, sheathing: false, ghostHp: 100, gaitW: 0, bank: 0, prevYaw: Math.PI, visYaw: 0, seg: -1, swingId: 0, hurtBack: false, jy: 0, vy: 0, jumpVel: new V3(),
 };
 // knocked down or getting up: no control, no turning
 const isDown = () => P.state === 'dead' || P.state === 'down' || P.state === 'getup';
@@ -3215,7 +3227,7 @@ function updatePlayer(dt) {
     const dirx = (target && (lf || rt)) ? rightV.clone().multiplyScalar(rt ? 1 : -1) : fwdV.clone().multiplyScalar(-1);
     P.dodgeDir.copy(dirx); SFX.dodge(); dust(P.pos, 5, 0.3, 0.8); trail.samples.length = 0;
   };
-  const startDraw = () => { P.state = 'draw'; P.t = 0; P.swapDone = false; };
+  const startDraw = () => { P.state = 'draw'; P.t = 0; P.swapDone = false; P.sheathing = P.drawn; };
   // a jump: a ballistic hop (gravity 14 m/s²) that keeps the run-up's momentum, with a little steering in the air
   const startJump = fwd => {
     P.state = 'jump'; P.t = 0; P.vy = 4.9; P.jumpVel.set(P.vel.x, 0, P.vel.z);
@@ -3269,8 +3281,10 @@ function updatePlayer(dt) {
     }
     case 'draw': {
       P.t += dt;
-      if (!P.swapDone && P.t > 0.26) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn); (P.drawn ? SFX.draw : SFX.sheath)(); }
-      tp = P.t < 0.32 ? POSE.draw : (P.drawn ? POSE.stance : POSE.relaxed); k = 16;
+      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); (P.drawn ? SFX.draw : SFX.sheath)(); }
+      // drawing, the hand pulls the blade clear; sheathing, it stays on the hilt until the blade is home
+      const reach = P.t < (P.sheathing ? 0.42 : 0.28);
+      tp = reach ? POSE.draw : P.sheathing ? POSE.relaxed : P.t < 0.38 ? POSE.drawOut : POSE.stance; k = reach ? 20 : 16;
       if (fw) desired.copy(fwdV).multiplyScalar(2.2);
       if (lf && !target) P.yaw += 2 * dt; if (rt && !target) P.yaw -= 2 * dt;
       moving = true;
@@ -3459,7 +3473,7 @@ function updatePlayer(dt) {
     k = Math.max(k, 14 * pn);
     P.pain = Math.max(0, P.pain - dt * (dead ? 0.5 : 1.1));
   } else if (P.state === 'dead') hero.root.rotation.z = damp(hero.root.rotation.z, 0, 3, dt);
-  applyHero(tp, k, dt);
+  applyHero(tp, k, dt); if (swordMove.t < 1) easeSword(dt);
 
   if (P.state !== 'block' && P.state !== 'attack' && P.state !== 'dodge' && P.stDelay <= 0) P.st = Math.min(P.maxSt, P.st + 32 * dt);
   if (P.state === 'block') P.st = Math.min(P.maxSt, P.st + 6 * dt);
