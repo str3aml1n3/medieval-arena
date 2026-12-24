@@ -2841,6 +2841,7 @@ async function loadBeast() {
   skin.removeFromParent();
   return { model, geometry, inverses, maps: [N.color, N.ashen || N.color, N.bloodcrest || N.color], normal: N.normal, rough: N.rough };
 }
+const BEAST_SOLE = [new V3(0, -0.1, 0.6), new V3(0, -0.1, -0.21)]; // the underside of the middle toe's tip and the heel, from the ankle
 function buildBeast(scale, pal, build = [1, 1]) {
   if (!beastTemplate) return buildBeastPrimitive(scale, pal);
   const T = beastTemplate, root = new THREE.Group(), model = T.model.clone(true); root.add(model);
@@ -2861,6 +2862,7 @@ function buildBeast(scale, pal, build = [1, 1]) {
   };
   root.scale.set(scale * build[0], scale * build[1], scale * build[0]);
   r.flashMats = [M.skin]; r.glow = 0.8; r.flash = 0.45; r.lie = 0.44;
+  r.sole = BEAST_SOLE;
   return r;
 }
 function buildBeastPrimitive(scale, pal) {
@@ -2942,7 +2944,7 @@ const beasts = [];
 // circling until there is room. Otherwise four birds could all strike together, which no parry or step can answer.
 const PACK_ATTACKERS = 2;
 const PRESSING = new Set(['approach', 'peckWind', 'peck', 'peckRec', 'lungeWind', 'lunge']);
-const tmpPanV = new V3();
+const tmpPanV = new V3(), tmpSole = new V3();
 class Beast {
   constructor(level, x, delay, kind) {
     this.level = level;
@@ -3160,6 +3162,13 @@ class Beast {
     set(R.rHip, T.rh, 0, 0); set(R.rKn, T.rk, 0, 0); set(R.rAn, T.ra, 0, 0);
     R.root.position.copy(this.pos); R.root.position.y = groundH(this.pos.x, this.pos.z);
     R.root.rotation.y = this.yaw;
+    // the poses turn the legs without minding where the feet end up: a peck drove them up to 20 cm into the ground. Lift
+    // the bird until its lowest toe or heel stands on it (never lower it: a stride and a leap have air under them)
+    if (R.sole && st !== 'dead') {
+      const g0 = R.root.position.y; let low = 0;
+      for (const a of [R.lAn, R.rAn]) { a.updateWorldMatrix(true, false); for (const q of R.sole) low = Math.min(low, tmpSole.copy(q).applyMatrix4(a.matrixWorld).y - g0); }
+      R.root.position.y -= low;
+    }
     if (st === 'dead') {
       R.root.rotation.z = damp(R.root.rotation.z, this.dieRoll, 4, dt);
       // the fallen sink into the arena floor at the end of the breather, instead of blinking out at the next gong
