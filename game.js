@@ -2945,6 +2945,7 @@ const beasts = [];
 const PACK_ATTACKERS = 2;
 const PRESSING = new Set(['approach', 'peckWind', 'peck', 'peckRec', 'lungeWind', 'lunge']);
 const tmpPanV = new V3(), tmpSole = new V3();
+const FALL_T = 0.55; // seconds of game time a killed bird takes to hit the ground
 class Beast {
   constructor(level, x, delay, kind) {
     this.level = level;
@@ -2965,7 +2966,7 @@ class Beast {
     this.gait = rand(0, 6); this.lastSg = 1; this.iframes = 0; this.hitChain = 0; this.lastHit = -10;
     this.flash = 0; this.lookOff = 0; this.lookT = 0; this.seed = rand(0, 100); this.stagDur = 0.3; this.stagRoll = 0;
     this.pitch = rand(0.9, 1.1) - level * 0.012 - (this.s - 0.8) * 0.45; // the big ones call lower
-    this.dead = false; this.deadT = 0;
+    this.dead = false; this.deadT = 0; this.fell = false;
     this.lungeDir = new V3(); this.fwd = new V3(0, 0, 1);
     // how well it reads the hero's wind-ups (medieval-sim's `skill`): rare at first, a real threat by round six
     this.skill = Math.min(0.45, 0.04 + 0.07 * (level - 1)); this.reacted = -1;
@@ -3000,7 +3001,6 @@ class Beast {
     this.dead = true; this.hp = 0; this.setState('dead'); this.vel.copy(dir).multiplyScalar(4);
     this.dieRoll = Math.random() < 0.5 ? 1.4 : -1.4;
     SFX.screech(this.pitch * 0.8, this.pan()); slowMo = 0.9;
-    setTimeout(() => { SFX.thud(); dust(this.pos, 22, 1.2, 1.6); addPool(this.pos.x, this.pos.z, 1.15 * this.s); }, 520);
     onBeastDeath();
   }
   decide(dist) {
@@ -3101,7 +3101,12 @@ class Beast {
         if (Math.random() < dt * 0.4) SFX.squawk(this.pitch, this.pan());
         break;
       }
-      case 'dead': faceK = 0; velK = 3; this.deadT += dt; break;
+      case 'dead':
+        faceK = 0; velK = 3; this.deadT += dt;
+        if (!this.fell && this.deadT >= FALL_T) { // the body meets the sand, whatever slow motion or a pause did to the clock
+          this.fell = true; SFX.thud(); dust(this.pos, 22, 1.2, 1.6); addPool(this.pos.x, this.pos.z, 1.15 * this.s);
+        }
+        break;
     }
     if (this.state !== 'hop' && this.state !== 'stagger' && this.state !== 'lungeRec' && this.state !== 'dead' || velK > 4) {
       this.vel.x = damp(this.vel.x, want.x, velK, dt); this.vel.z = damp(this.vel.z, want.z, velK, dt);
@@ -3170,10 +3175,13 @@ class Beast {
       R.root.position.y -= low;
     }
     if (st === 'dead') {
-      R.root.rotation.z = damp(R.root.rotation.z, this.dieRoll, 4, dt);
+      // it topples: slowly at first, then faster and faster, and rocks once as it lands on its side
+      const u = this.deadT / FALL_T, v = (u - 1) / 0.45;
+      const fall = u < 1 ? u * u : v < 1 ? 1 - 0.07 * Math.sin(Math.PI * v) : 1;
+      R.root.rotation.z = this.dieRoll * fall;
       // the fallen sink into the arena floor at the end of the breather, instead of blinking out at the next gong
       const sink = game.state === 'between' ? clamp(1 - game.betweenT / 1.5, 0, 1) : 0;
-      R.root.position.y = groundH(this.pos.x, this.pos.z) + ((R.lie || 0.55) - 1.6 * sink * sink) * this.s;
+      R.root.position.y = groundH(this.pos.x, this.pos.z) + ((R.lie || 0.55) * Math.sin(1.4 * fall) / Math.sin(1.4) - 1.6 * sink * sink) * this.s;
     }
     const f = this.flash > 0 ? this.flash / 0.12 * (R.flash || 1) : 0;
     // focus highlight (as in medieval-sim): the locked beast glows a soft, breathing gold; the one you'd lock next, fainter
