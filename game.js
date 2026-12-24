@@ -4059,12 +4059,21 @@ function updateCamera(dt) {
   const sideV = new V3(-Math.cos(camYaw), 0, Math.sin(camYaw)).multiplyScalar(camSide);
   const cp = new V3(P.pos.x - Math.sin(camYaw) * hor, h, P.pos.z - Math.cos(camYaw) * hor).add(sideV);
   const rl = Math.hypot(cp.x, cp.z);
-  if (rl > 18.0) { cp.x *= 18.0 / rl; cp.z *= 18.0 / rl; }
-  cp.y = Math.max(cp.y, groundH(cp.x, cp.z) + 0.4); // below level the camera hugs the ground and tilts its gaze up instead
   const gazeUp = clamp((0.12 - camPitch) * 1.9, 0, 1.38);
+  let lost = 0;
+  if (rl > 18.0) { // the palisade is in the way
+    cp.x *= 18.0 / rl; cp.z *= 18.0 / rl;
+    // what it loses in distance it gains in height, or a hero with his back to the wall fills the bottom of the screen
+    // and is cut off at the waist; from above, and looking down a little more, he and the beast in front of him both fit
+    lost = Math.max(0, hor - Math.hypot(cp.x - P.pos.x, cp.z - P.pos.z)) * (1 - gazeUp / 1.38);
+    cp.y += lost * 0.42;
+    const k = 0.6 * lost / hor; cp.addScaledVector(sideV, -k); sideV.multiplyScalar(1 - k); // this close, the full shoulder offset pushes him off a narrow screen
+  }
+  cp.y = Math.max(cp.y, groundH(cp.x, cp.z) + 0.4); // below level the camera hugs the ground and tilts its gaze up instead
   const look = new V3(P.pos.x, 1.45 + P.jy * 0.6, P.pos.z).addScaledVector(new V3(Math.sin(camYaw), 0, Math.cos(camYaw)), 1.2);
   look.add(sideV);
   if (target) look.lerp(new V3(target.pos.x, 1.2, target.pos.z), 0.22 * (1 - gazeUp / 1.38));
+  if (target) look.y -= lost * 0.13;
   look.y += Math.tan(gazeUp) * (hor + 1.2);
   if (snap) { camLook.copy(look); camera.position.copy(cp); }
   camLook.lerp(look, 1 - Math.exp(-10 * dt));
