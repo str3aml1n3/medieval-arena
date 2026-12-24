@@ -2279,7 +2279,7 @@ function blend(a, b, t) {
 const POSE = {
   relaxed: pose({ hy: -0.045, lSh: [0.05, 0, 0.19], rSh: [0.05, 0, -0.19], lEl: [-0.15, 0, 0], rEl: [-0.15, 0, 0] }),
   stance: pose({ spine: [0.1, 0.22, 0], neck: [0, -0.2, 0], rSh: [-0.55, 0, -0.25], rEl: [-1.0, 0, 0], rHa: [0.45, 0, 0], lSh: [-0.35, 0, 0.28], lEl: [-0.9, 0, 0], lHip: [-0.32, 0, 0.06], lKn: [0.42, 0, 0], rHip: [0.25, 0, -0.08], rKn: [0.35, 0, 0], hy: -0.05 }),
-  draw: pose({ spine: [0.12, 0.45, 0], neck: [0, -0.4, 0], rSh: [-0.45, 0, 0.75], rEl: [-1.35, 0, 0], lSh: [0.1, 0, 0.3], lEl: [-0.4, 0, 0], hy: -0.03 }),
+  draw: pose({ spine: [0.12, 0.45, 0], neck: [0, -0.4, 0], rSh: [-0.6, 0, 0.6], rEl: [-1.0, 0, 0], lSh: [0.1, 0, 0.3], lEl: [-0.4, 0, 0], hy: -0.03 }),
   chopW: pose({ spine: [-0.25, 0.15, 0], neck: [0.12, -0.1, 0], rSh: [-2.8, 0, -0.25], rEl: [-1.2, 0, 0], rHa: [0.1, 0, 0], lSh: [-0.6, 0, 0.3], lEl: [-1.0, 0, 0], lHip: [-0.3, 0, 0.06], lKn: [0.3, 0, 0], rHip: [0.3, 0, -0.08], rKn: [0.3, 0, 0], hy: -0.02 }),
   chopS: pose({ spine: [0.5, -0.05, 0], neck: [-0.35, 0, 0], rSh: [-1.05, 0, -0.05], rEl: [-0.1, 0, 0], rHa: [1.05, 0, 0], lSh: [0.4, 0, 0.35], lEl: [-0.5, 0, 0], lHip: [-0.75, 0, 0.06], lKn: [0.75, 0, 0], rHip: [0.45, 0, -0.08], rKn: [0.25, 0, 0], hy: -0.16 }),
   rlW: pose({ spine: [0.05, -1.1, 0], neck: [0, 1.0, 0], rSh: [-0.35, 0, -1.35], rEl: [-0.7, 0, 0], rHa: [0.2, 0, 0], lSh: [-0.8, 0, 0.5], lEl: [-1.0, 0, 0], lHip: [-0.3, 0, 0.06], lKn: [0.35, 0, 0], rHip: [0.3, 0, -0.06], rKn: [0.35, 0, 0], hy: -0.06 }),
@@ -4322,7 +4322,9 @@ function updatePerf(dt) {
 }
 function loop(now) {
   requestAnimationFrame(loop);
-  const rdt = Math.min(0.05, (now - last) / 1000); last = now;
+  // `now` is when the frame began, which after a long load can lie before the `last` set at the end of it. Time must not
+  // run backwards then: every eased motion would run away from its target, and the hero's arms fold through his body.
+  const rdt = clamp((now - last) / 1000, 0, 0.05); last = now;
   if (paused) { gamepad.poll(rdt); Weather.silence(); drawFrame(); pressed.clear(); return; }
   tick(rdt);
   adaptResolution((now - prevNow) / 1000); prevNow = now;
