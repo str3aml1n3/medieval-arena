@@ -12,6 +12,17 @@ runtime. If a model fails to load, the game falls back to its primitive version.
    this avoids a freeze the first time a beast appears.
 4. Start the audio graph. The music samples keep streaming in the background.
 
+The loading screen shows a still of the arena (`textures/loading-wide.jpg`, `loading-tall.jpg` for upright screens) before
+any of this runs. `loadTo(pct)` moves the bar, and each model or texture that arrives moves it too. A small inline script in
+`index.html` rotates the tips and, if a file never arrives or WebGL is missing, swaps the bar for a message and *Try again*.
+
+## Menus
+- Loading, title (`#title`), game over (`#fallen`) and pause share one layout: `.screen` > `.shade` + `.col`. On a phone held upright the name is at the top and the buttons under the thumbs.
+- Settings and controls are one sheet with four tabs (`openSheet(tab)` / `closeSheet()`), opened from any menu by a `data-sheet` button.
+- A button with `data-sure` asks once more before it acts. `data-quit` goes back to the title (`quitToTitle`).
+- `openMenu()` is the menu on top, or null in a fight. While one is open the keyboard goes to `menuKey` and the gamepad to the same `menuMove` / `menuPick` / `menuBack`.
+- Behind the title the camera drifts in front of the hero (`updateCamera`), who stands clear of the menu. It holds still with *reduced motion* on.
+
 ## Frame (`loop` → `tick` → `drawFrame`)
 `tick(rdt)` advances the world by one step. `dt` is the game time: hit-stop (0.06 to 0.17 s, by the weight of the blow) slows it to 6 % and slow motion (the
 killing blow) to 35 %. The camera, HUD and damage numbers run on real time (`rdt`).
@@ -151,7 +162,7 @@ All sound effects are synthesized (`nz` filtered noise, `tn` tones, `voice` form
 `nz` can pan. The score is MIDI note data played on sampled General MIDI instruments, and its intensity follows the
 fight. A hidden tab suspends the AudioContext.
 
-## Settings (pause menu, saved in `localStorage` as `arena-settings`)
+## Settings (the Settings sheet, saved in `localStorage` as `arena-settings`)
 Music and sound volume, mouse sensitivity, brightness (tone-mapping exposure), weather, and lock-on.
 
 ## Debug hooks
