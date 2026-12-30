@@ -13,7 +13,7 @@ runtime. If a model fails to load, the game falls back to its primitive version.
 4. Start the audio graph. The music samples keep streaming in the background.
 
 ## Frame (`loop` → `tick` → `drawFrame`)
-`tick(rdt)` advances the world by one step. `dt` is the game time: hit-stop slows it to 6 % and slow motion (the
+`tick(rdt)` advances the world by one step. `dt` is the game time: hit-stop (0.06 to 0.17 s, by the weight of the blow) slows it to 6 % and slow motion (the
 killing blow) to 35 %. The camera, HUD and damage numbers run on real time (`rdt`).
 
 `drawFrame` renders in two passes. A depth-only pre-pass draws every opaque mesh with a colourless material, and then
@@ -61,13 +61,27 @@ names). Animation is procedural:
 - **Dynamic resolution** (`adaptResolution`): where the browser offers GPU timer queries (`EXT_disjoint_timer_query_webgl2`), the scaler decides on the GPU's own time per frame. It shrinks after two windows over 14 ms and grows while the next step would stay under 11 ms. Without timer queries it uses the median frame time, so hitches don't count, and needs two slow windows in a row. A frame rate pinned at 30, 50 or 60 Hz never shrinks the picture. Each change is logged in `window.__resLog`. The pause menu can fix the resolution instead: the choices are absolute pixel ratios (1×, 0.75×, 0.5×, and up to the screen's own ratio, capped at 1.5×). `?perf=1` or F3 shows a readout: fps, frame and GPU times, resolution, weather, and the last decision. The rain's shader is compiled at load.
 
 ## Look
+- **Colour grading:** `CustomToneMapping` (a patched shader chunk) is the filmic curve plus saturation, cool shadows and warm highlights. It runs in each material's own tone-mapping step, so there is no extra pass. The sky, barrier and particles write their colours directly and aren't graded.
+- **Contact shadows** (`contacts`, `updateContacts`): ambient occlusion under the fighters, worked out in the arena floor's shader from where bodies and feet are (bodies only on touch devices). Crates and barrels have soft discs. It is not full-screen SSAO, which would need an extra pass.
+- **Rim light** (`rimHighlight`): a Fresnel term on the fighters, cool on the hero and warm on the birds, scaled by `Daylight.st.rim`. The same function draws the gold lock-on glow and the hit flash.
+- **Marks** (`Marks`): boot prints, bird tracks, scuffs and scorches. One instanced mesh with a small atlas; each fades with age.
+- **Bunting:** one instanced mesh, waved in the vertex shader by `grassWind`. Grass also bends away from whoever walks through it.
+- **GPU particles** (`GpuParticles`: `fxAdd`, `fxDust`): written once at birth, moved entirely in the vertex shader. `fxNorm` (blood, feathers, rain splashes) stays on the CPU, because blood has to know when it lands.
+- **Bolts** (`ArenaBolt`): now and then the barrier grounds itself in the arena, away from everyone, and leaves a scorch. It does no damage.
+- **Building something new at load:** wrap it in `unseeded(...)`. Even making a mesh draws random numbers (its id), which would rearrange the town.
+
+## Impact and secondary motion
+- `impact(p, dir, power)` is the flash, ring and streaks; `cameraPunch(dir, power)` is the camera's shove and lens snap, on a spring in real time and scaled by the Camera shake setting.
+- `squash(o, v)` squashes the hero (`P`) or a bird; `springSquash` brings it back. `Beast.ln` draws a bird out along its charge or peck.
+- The birds' tails trail their turns on a spring (`Beast.lag`). The hero's mantle, hem and scabbard follow another (`updateCloth`); `clothWeights` finds the cloth in his one-piece body at load.
+
 - **Bars:** Gothic-style bars (`barSkins`). The worn iron frame with tapered, riveted ends is a canvas used as a CSS `border-image`. The grainy, bevelled fills are canvases too, and they are cut by `clip-path` rather than squeezed.
 - **Worn UI:** `uiSkins()` draws a grain texture, a quieter backdrop grain and two wear masks (chips, pits, scratches) and hands them to CSS as variables. Big lettering is a rubbed gold gradient clipped to the text and eroded by the wear mask; buttons, touch buttons and panels get the grain and a lighter wear.
 - **Wet ground:** `wetGround()` patches the ground materials. A world-space noise mask decides which hollows go dark and glossy first as the rain soaks in (`groundWet`), and `rebakeEnv()` re-captures the sky reflection whenever the cloud cover changes by 0.2, so wet ground reflects a grey sky, not a blue one.
 - **Build stamp:** `version.js` (build number and UTC date) is shown on the loading, title and pause screens. `tools/bump_version.py` bumps it.
 - **Hero shape:** head, body and hands are one mesh, measured by tools/hero_maps.py from normal and depth maps of him (art/hero). `buildFace`, an earlier head sculpted in code, is kept but nothing calls it now.
 - **Hero body** (`bendBody`): the `Body` mesh becomes a skinned mesh on the same joints the poses drive. Each vertex follows up to three joints (`_JOINT`, `_WEIGHT`, numbered as `BODY_JOINTS`). He was drawn with his arms held out, so the shoulders and elbows carry `bind`, their turn in that pose. `grip` on a hand is where the fist holds the sword. `setSwordInHand(inHand, true)` lets the sword glide between hand and scabbard (`easeSword`); `POSE.draw` puts the fist on the hilt, so refit it if the model or the scabbard moves.
-- **Thornbeak** (`loadBeast`, `buildBeast`): one skinned mesh (`Skin`) and two pairs of eye meshes, measured by tools/bird_maps.py from drawings, normal and depth maps (art/thornbeak). Every bird shares the geometry and textures and has its own skeleton and material. Each vertex follows up to three joints (`_JOINT`, `_WEIGHT`, numbered as `BEAST_JOINTS`), and `bind` on a joint is its turn about X in the drawn pose. Each of `PALETTES` has its own 2048² colour map; the normal and roughness maps are shared. The lock-on highlight is a rim light (`rimHighlight`): a warm glow at the silhouette edges only, so the plumage keeps its colour and texture. The hit flash stays a brief emissive flash. The stand-in used if the model fails to load has procedural feather and keratin textures (`triplanarDetail`).
+- **Thornbeak** (`loadBeast`, `buildBeast`): one skinned mesh (`Skin`) and two pairs of eye meshes, measured by tools/bird_maps.py from drawings, normal and depth maps (art/thornbeak). Every bird shares the geometry and textures and has its own skeleton and material. Each vertex follows up to three joints (`_JOINT`, `_WEIGHT`, numbered as `BEAST_JOINTS`), and `bind` on a joint is its turn about X in the drawn pose. Each of `PALETTES` has its own 2048² colour map; the normal and roughness maps are shared. The lock-on highlight strengthens its rim light to gold at the silhouette edges only, so the plumage keeps its colour and texture. The stand-in used if the model fails to load has procedural feather and keratin textures (`triplanarDetail`).
 - **Hero textures** (`loadHeroTextures`): colour, normal and metal (green = roughness, blue = metal), 2048² each, laid out by tools/build_hero.py. The sword and scabbard use two tiling normal maps instead. A texture that fails to load is skipped.
 - **Mountains:** one ring of terrain pushed up by ridged noise, with vertex colours for the forested foothills, the rock and the snow.
 - **Reflections:** materials avoid the plastic look. There's no clearcoat on the armour, leather or boots; the stone and roof sheen is neutral and weaker; and the sky reflection on dull surfaces is turned down. A patch to `lights_fragment_end` adds approximate specular occlusion: the sky reflection on non-metals fades with the direct light reaching the point, down to a third in full shadow.
@@ -146,6 +160,7 @@ Music and sound volume, mouse sensitivity, brightness (tone-mapping exposure), w
 | `?auto=1` | Skip the title screen and start fighting at once. |
 | `window.__game` | `{ P, beasts, hero, camera, scene, THREE, game, settings, Weather, POSE, startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn, lockTarget, lockOn, press(code), hold(code, on), step(seconds) }` |
 | `__game.step(s)` | Run the world for `s` seconds in 1/60 s steps without drawing. Inputs from `press` (one tick) and `hold` apply. |
+| `__game.bolt(x, z)`, `__game.Marks` | Ground the barrier at a spot; add marks by hand. |
 | `window.__freezeAI = true` | Stop the beasts. |
 | `window.__noRender = true` | Skip drawing (keeps software-rendered tests responsive). |
 | `window.__dbgCam = { pos, target }` | Fix the camera. |

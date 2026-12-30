@@ -11,6 +11,9 @@ import { BUILD } from './version.js';
 const TOWN_SEED = +(new URLSearchParams(location.search).get('seed') || 7);
 const realRandom = Math.random;
 Math.random = (() => { let a = TOWN_SEED >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })(); // mulberry32
+// Anything new built among the seeded parts goes through this: even making a mesh draws random numbers (its id), and one
+// draw more or fewer would rearrange the town.
+const unseeded = fn => { const seeded = Math.random; Math.random = realRandom; try { return fn(); } finally { Math.random = seeded; } };
 const V3 = THREE.Vector3;
 // Specular occlusion (approximate). The sky reflection (the environment map) reaches every surface, even where sun and
 // torches don't, and that is what makes dull things look lacquered and lit up: shadowed stone, the hero's leather,
@@ -26,6 +29,16 @@ THREE.ShaderChunk.lights_fragment_end += `
 }
 #endif
 `;
+// Colour grading, in the tone-mapping step itself, so it costs no extra pass: the filmic curve, then richer colour (less
+// where a colour is already strong, so the red hood and the fire don't clip), cool shadows and warm highlights.
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
+vec3 CustomToneMapping( vec3 color ) {
+  vec3 c = ACESFilmicToneMapping( color );
+  float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ), chroma = max( c.r, max( c.g, c.b ) ) - min( c.r, min( c.g, c.b ) );
+  c = mix( vec3( l ), c, 1.24 - 0.28 * chroma );
+  c *= mix( vec3( 0.95, 1.0, 1.1 ), vec3( 1.04, 1.01, 0.94 ), smoothstep( 0.0, 0.45, l ) );
+  return clamp( c, 0.0, 1.0 );
+}`);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -47,8 +60,8 @@ let pixelRatio = MAX_PR;
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.type = THREE.PCFShadowMap; // with a radius (see `sun`): softer edges than PCFSoft, for fewer texture reads
+renderer.toneMapping = THREE.CustomToneMapping; // filmic, then graded (above)
 renderer.toneMappingExposure = 0.9;
 document.body.prepend(renderer.domElement);
 
@@ -132,7 +145,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24), new THREE.Shad
       vec3 d = normalize(vD); float h = d.y;
       // overcast (weather): the sky greys over, the sun is buried, the clouds close up into a low, dark lid
       float oc = overcast;
-      vec3 zen = mix(vec3(0.09,0.14,0.24), vec3(0.22,0.24,0.26), oc), mid = mix(vec3(0.30,0.36,0.44), vec3(0.33,0.35,0.37), oc), hor = mix(vec3(0.60,0.58,0.54), vec3(0.44,0.46,0.47), oc);
+      vec3 zen = mix(vec3(0.07,0.24,0.56), vec3(0.22,0.25,0.29), oc), mid = mix(vec3(0.26,0.50,0.78), vec3(0.34,0.37,0.41), oc), hor = mix(vec3(0.76,0.78,0.76), vec3(0.46,0.49,0.52), oc);
       vec3 c = mix(hor, mid, smoothstep(0.0, 0.22, h));
       c = mix(c, zen, smoothstep(0.18, 0.95, h));
       c = mix(c, vec3(0.30,0.31,0.28), smoothstep(0.0, -0.15, h));
@@ -148,7 +161,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24), new THREE.Shad
         cov = smoothstep(0.40 - 0.3 * oc, 0.74 - 0.22 * oc, n) * smoothstep(-0.03, 0.18, h);
         float n2 = fbm(q + normalize(sunDir.xz + 1e-4) * 0.09);                   // one step toward the sun
         float lit = clamp((n - n2) * 4.0 + 0.45, 0.0, 1.0);
-        vec3 belly = mix(vec3(0.16,0.17,0.20), vec3(0.12,0.13,0.14), oc), top = mix(vec3(0.86,0.83,0.78), vec3(0.42,0.44,0.46), oc);
+        vec3 belly = mix(vec3(0.42,0.48,0.60), vec3(0.12,0.13,0.14), oc), top = mix(vec3(1.0,0.97,0.91), vec3(0.42,0.44,0.46), oc);
         vec3 cc = mix(belly, top, lit * 0.75 + smoothstep(0.75, 0.4, n) * 0.25);
         cc += sunCol * pow(s, 10.0) * (1.0 - smoothstep(0.5, 0.8, n)) * 0.9 * (1.0 - oc); // silver lining near the sun
         cc = mix(cc, hor, smoothstep(0.25, 0.0, h) * 0.55);                      // distant clouds melt into the haze
@@ -342,7 +355,7 @@ sun.position.copy(SUN_DIR).multiplyScalar(60);
 sun.castShadow = true;
 sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 140 });
-sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+sun.shadow.radius = 2.2; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun);
 const coldFill = new THREE.DirectionalLight(0x9cc0ff, 1.1); // cold back light → steely rim glints
 coldFill.position.set(-35, 20, -40);
@@ -450,7 +463,7 @@ function arenaPatches(x, z) {
   const path = z < 0 ? Math.exp(-((x + 0.9 * Math.sin(z * 0.35)) ** 2) / 1.2) * clamp((-z - 2) / 4, 0, 1) : 0;
   return { gravel, green: green * (1 - Math.max(ring, path)), track: Math.max(ring, path) };
 }
-const sandMaps = groundMaps(1024, { blobs: 260, blobR: [6, 46], ripples: 0, stones: 160, grains: 9000, strength: 3.2, contrast: 1.45, dark: [64, 59, 52], light: [134, 126, 114], repeat: 7 });
+const sandMaps = groundMaps(1024, { blobs: 260, blobR: [6, 46], ripples: 0, stones: 160, grains: 9000, strength: 3.2, contrast: 1.45, dark: [80, 66, 52], light: [166, 144, 118], repeat: 7 });
 const sandFloor = terrainMesh(new THREE.RingGeometry(0.001, 19.4, 150, 56), sandMaps, (x, z) => {
   const m = macro(x, z, 1), r = Math.hypot(x, z), P0 = arenaPatches(x, z);
   const mud = clamp((macro(x * 1.7 + 11, z * 1.7 - 4, 1.3) - 0.58) * 3.2, 0, 1) * 0.45;  // churned, darker mud
@@ -458,7 +471,7 @@ const sandFloor = terrainMesh(new THREE.RingGeometry(0.001, 19.4, 150, 56), sand
   const v = (0.76 + m * 0.26) * (1 - mud - grime) * (1 - P0.track * 0.22);               // tracks: packed down, darker
   let c = [v * 0.98, v * 0.95, v * 0.9];                                                 // grey-brown earth
   const gr = P0.gravel * 0.75; c = c.map((k, i) => lerp(k, v * [0.92, 0.92, 0.93][i] * 1.08, gr)); // grey gravel
-  const gn = P0.green * 0.85; c = c.map((k, i) => lerp(k, v * [0.46, 0.54, 0.32][i], gn));       // muddy green
+  const gn = P0.green * 0.85; c = c.map((k, i) => lerp(k, v * [0.50, 0.72, 0.30][i], gn));       // muddy green
   return c;
 });
 sandFloor.material.envMapIntensity = 0.45; // dull earth: the cold sky shouldn't sheen across it
@@ -466,22 +479,36 @@ sandFloor.material.envMapIntensity = 0.45; // dull earth: the cold sky shouldn't
 // hollows go first (dark and glossy, almost like standing water) while bumps stay damp and matte, and the wet area
 // grows the longer it rains. `uWet` is the weather's soak level (0 dry .. 1 soaked).
 const groundWet = { value: 0 };
-function wetGround(mat, scale = 1, persist = 0) {
+// Contact shadows (ambient occlusion where a body stands on the ground): the open sky reaches the earth less close to a
+// boot, a claw or a belly. Worked out in the ground's shader from where the fighters are, so it needs no extra pass, and
+// it holds in the shade and at night, when the sun's own shadow is gone. Each entry is x, z, radius, strength.
+const CONTACTS = TOUCH ? 5 : 15, contacts = Array.from({ length: CONTACTS }, () => new THREE.Vector4(0, 0, 1, 0));
+function wetGround(mat, scale = 1, persist = 0, arena = false) {
+  mat.customProgramCacheKey = () => 'ground' + scale + persist + arena; // each ground has its own constants
   mat.onBeforeCompile = sh => {
+    sh.uniforms.uContact = { value: contacts };
     sh.uniforms.uWet = groundWet; sh.uniforms.uNoiseW = { value: noiseTex };
     sh.vertexShader = 'varying vec3 vWetPos;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vWetPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = 'uniform float uWet; uniform sampler2D uNoiseW; varying vec3 vWetPos;\n' + sh.fragmentShader
+    sh.fragmentShader = `uniform float uWet; uniform sampler2D uNoiseW; varying vec3 vWetPos; uniform vec4 uContact[${CONTACTS}];\n` + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         float wn = texture2D(uNoiseW, vWetPos.xz * ${(0.0016 * scale).toFixed(5)}).g * 0.62 + texture2D(uNoiseW, vWetPos.xz * ${(0.0062 * scale).toFixed(5)} + 0.37).g * 0.38;
         float wetM = smoothstep(0.74 - 0.36 * uWet, 0.86 - 0.34 * uWet, wn) * smoothstep(0.02, 0.25, uWet);
         wetM = max(wetM, smoothstep(0.8, 0.88, wn) * ${persist.toFixed(2)});  // the deepest hollows never quite dry out
-        diffuseColor.rgb *= 1.0 - 0.14 * uWet - 0.3 * wetM;`)
+        // procedural colour: broad drifts of warm ochre and cool clay, with finer mottling inside them, so it never reads flat
+        float hueN = texture2D(uNoiseW, vWetPos.xz * 0.0011 + 0.61).g, mott = texture2D(uNoiseW, vWetPos.xz * 0.0137 + 0.2).g;
+        diffuseColor.rgb *= mix(vec3(0.88, 0.95, 1.05), vec3(1.12, 1.0, 0.86), smoothstep(0.25, 0.75, hueN * 0.7 + mott * 0.3)) * (0.9 + 0.2 * mott);
+        diffuseColor.rgb *= 1.0 - 0.14 * uWet - 0.3 * wetM;
+        ${arena ? `float ao = 1.0;
+        for (int i = 0; i < ${CONTACTS}; i++) { vec2 q = (vWetPos.xz - uContact[i].xy) / uContact[i].z; ao *= 1.0 - uContact[i].w * exp(-dot(q, q) * 2.2); }
+        diffuseColor.rgb *= mix(vec3(0.10, 0.09, 0.13), vec3(1.0), ao);` : ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, normalize(vNormal), wetM * 0.85)); // standing water lies flat over the pebbles`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor * (1.0 - 0.12 * uWet), 0.14, wetM);`);
   };
 }
-wetGround(sandFloor.material, 1, 0.8);
-const grassMaps = groundMaps(512, { blobs: 220, blobR: [6, 50], stones: 30, grains: 22000, blades: true, strength: 2.4, contrast: 1.4, dark: [36, 46, 22], light: [92, 104, 56], repeat: 70 });
+wetGround(sandFloor.material, 1, 0.8, true);
+const grassMaps = groundMaps(512, { blobs: 220, blobR: [6, 50], stones: 30, grains: 22000, blades: true, strength: 2.4, contrast: 1.4, dark: [38, 54, 24], light: [98, 122, 58], repeat: 70 });
 const grassFloor = terrainMesh(new THREE.RingGeometry(19.0, 260, 120, 60), grassMaps, (x, z) => {
   const m = macro(x, z, 0.35), d = macro(x + 40, z - 17, 0.9), r = Math.hypot(x, z);
   const worn = Math.exp(-((r - 22) ** 2) / 8) * 0.5 + (Math.abs(x) < 4 && z < -18 ? 0.5 : 0); // trampled ring + road edge
@@ -533,13 +560,17 @@ const grassWind = { value: 0 };
   const mat = std(0xffffff, 0.88, 0, { vertexColors: true, side: THREE.DoubleSide, envMapIntensity: 0.35 });
   mat.userData.noPrepass = true;
   mat.onBeforeCompile = sh => {
-    sh.uniforms.uWind = grassWind;
-    sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.uniforms.uWind = grassWind; sh.uniforms.uContact = { value: contacts };
+    sh.vertexShader = `uniform float uWind; uniform vec4 uContact[${CONTACTS}];\n` + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       vec4 gw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
       float gust = 0.6 + 0.4 * sin(uWind * 0.37 + gw.x * 0.05 + gw.z * 0.04);
       float sway = (sin(uWind * 1.9 + gw.x * 0.45 + gw.z * 0.31) * 0.6 + sin(uWind * 3.7 + gw.z * 0.8) * 0.25) * gust;
       float bend = transformed.y * transformed.y * 0.9;
-      transformed.x += sway * bend; transformed.z += sway * bend * 0.5; transformed.y -= abs(sway) * bend * 0.15;`);
+      transformed.x += sway * bend; transformed.z += sway * bend * 0.5; transformed.y -= abs(sway) * bend * 0.15;
+      for (int i = 0; i < 5; i++) { // whoever walks through parts the grass
+        vec2 q = gw.xz - uContact[i].xy; float qd = length(q), push = uContact[i].w * (1.0 - smoothstep(0.2, 1.1, qd));
+        vec3 away = vec3(q.x, 0.0, q.y) / max(qd, 0.05) * mat3(instanceMatrix) / max(dot(instanceMatrix[0], instanceMatrix[0]), 0.01);
+        transformed.xz += away.xz * push * transformed.y * 0.9; transformed.y *= 1.0 - 0.45 * push; }`);
   };
   const n = TOUCH ? 450 : 900, tuft = new THREE.InstancedMesh(geo, mat, n);
   const d = new THREE.Object3D(), c = new THREE.Color();
@@ -547,7 +578,7 @@ const grassWind = { value: 0 };
     // thicker against the stockade, thinning out into the town
     const a = rand(0, 6.28), r = 19.6 + Math.pow(Math.random(), 1.8) * 24, x = Math.sin(a) * r, z = Math.cos(a) * r, s = rand(0.7, 1.5);
     d.position.set(x, groundH(x, z) - 0.01, z); d.rotation.set(rand(-0.08, 0.08), rand(0, 6.28), rand(-0.08, 0.08)); d.scale.set(s, s * rand(0.8, 1.2), s);
-    d.updateMatrix(); tuft.setMatrixAt(i, d.matrix); tuft.setColorAt(i, c.setHSL(rand(0.16, 0.24), rand(0.3, 0.5), rand(0.2, 0.32)));
+    d.updateMatrix(); tuft.setMatrixAt(i, d.matrix); tuft.setColorAt(i, c.setHSL(rand(0.2, 0.29), rand(0.42, 0.6), rand(0.2, 0.3)));
   }
   tuft.receiveShadow = true; scene.add(tuft);
   // sparse, short, darker tufts in the muddy green patches on the arena floor
@@ -560,7 +591,7 @@ const grassWind = { value: 0 };
   spots.forEach(([x, z], i) => {
     const s = rand(0.35, 0.75);
     d.position.set(x, groundH(x, z) - 0.005, z); d.rotation.set(0, rand(0, 6.28), 0); d.scale.set(s, s * rand(0.6, 1), s);
-    d.updateMatrix(); inner.setMatrixAt(i, d.matrix); inner.setColorAt(i, c.setHSL(rand(0.17, 0.23), rand(0.25, 0.4), rand(0.14, 0.22)));
+    d.updateMatrix(); inner.setMatrixAt(i, d.matrix); inner.setColorAt(i, c.setHSL(rand(0.2, 0.28), rand(0.45, 0.65), rand(0.17, 0.26)));
   });
   inner.receiveShadow = true; scene.add(inner);
 }
@@ -614,7 +645,7 @@ const woodTex = canvasTex(256, (g, s) => {
   for (let i = 0; i < 14; i++) { const x = rand(0, s), y = rand(0, s); g.fillStyle = 'rgba(5,3,1,.7)'; g.fillRect(x, y, 1.5, rand(15, 60)); } // splits
   weather(g, s, { streaks: 14, damp: 0.35, dampA: 0.5, blotches: 14, moss: 0.3, grit: 1500 });
 });
-const logMat = surfMat(woodTex, 0.95, 2.5);
+const logMat = surfMat(woodTex, 0.95, 2.5, 0, { color: new THREE.Color(1.45, 1.3, 1.12) }); // over 1: brighter than its texture
 // Where a wall meets the ground (the palisade, stone, plank walls): environmental blending instead of a hard seam. In
 // the material's own shader, the arena's earth creeps up the bottom of the wall with a ragged, noisy edge (mud
 // splashed and trodden against it), the surface turns matte there, and the normals bend toward the ground's normal, so
@@ -748,7 +779,7 @@ const stoneMaps = (() => {
 })();
 // (MeshStandard, not Physical: stone and roofs cover much of the screen, and the physical shader's specular tint was
 // barely visible after the reflection pass; dimmer reflections stand in for the lower specular intensity)
-const stoneM = std(0xffffff, 1, 0, { ...stoneMaps, normalScale: new THREE.Vector2(1.3, 1.3), envMapIntensity: 0.32 });
+const stoneM = std(0xffffff, 1, 0, { ...stoneMaps, color: new THREE.Color(1.5, 1.42, 1.32), normalScale: new THREE.Vector2(1.3, 1.3), envMapIntensity: 0.32 });
 stoneM.userData.world = 3.5;
 groundBlend(stoneM, 0.1, 0.7);
 
@@ -969,7 +1000,7 @@ function buildTown() {
     }
     weather(g, s, { streaks: 40, streakA: 0.3, damp: 0.35, dampA: 0.6, blotches: 30, moss: 0.25, grit: 3500 });
   });
-  const plasterMs = [frameTex('#6c6250', 'cross'), frameTex('#625542', 'brace'), frameTex('#615e56', 'studs')].map(t => surfMat(t, 0.95, 1.5));
+  const plasterMs = [frameTex('#6c6250', 'cross'), frameTex('#625542', 'brace'), frameTex('#615e56', 'studs')].map((t, i) => surfMat(t, 0.95, 1.5, 0, { color: new THREE.Color(...[[1.75, 1.55, 1.2], [1.8, 1.32, 0.95], [1.6, 1.6, 1.55]][i]) })); // cream, ochre, limewash
   const daubTex = canvasTex(256, (g, s) => {
     g.fillStyle = '#62584a'; g.fillRect(0, 0, s, s);
     g.fillStyle = '#1f150d'; for (const x of [s * 0.25, s * 0.5, s * 0.75]) g.fillRect(x - 6, 0, 12, s); g.fillRect(0, s * 0.55, s, 10);
@@ -1451,7 +1482,7 @@ const banners = [];
     mesh(new THREE.CylinderGeometry(0.04, 0.05, rand(0.4, 0.9), 6), boneMat, fixed, [Math.sin(a) * r, groundH(Math.sin(a) * r, Math.cos(a) * r) + 0.03, Math.cos(a) * r], [Math.PI / 2, 0, rand(0, 3)]);
   }
   // banners
-  const clothMat = std(0x5a1812, 0.97, 0, { side: THREE.DoubleSide });
+  const clothMat = std(0x8f2018, 0.97, 0, { side: THREE.DoubleSide });
   for (const a of [Math.PI + 0.55, Math.PI - 0.55, 0.0]) {
     const r = 18.0;
     mesh(new THREE.CylinderGeometry(0.06, 0.06, 7.5, 6), darkWood, fixed, [Math.sin(a) * r, 3.75, Math.cos(a) * r]);
@@ -1460,6 +1491,50 @@ const banners = [];
   }
   bakeStatic(fixed);
 })();
+
+// Bunting round the stockade: ropes slung from pole to pole with rows of bright pennants. One instanced mesh, waved by the
+// wind in the vertex shader (the same wind as the grass), so it is a single draw call and costs the CPU nothing.
+unseeded(() => {
+  const POLES = 18, PER = TOUCH ? 6 : 9, R0 = 18.05, COLS = [0xd8362a, 0xf2b632, 0x2f6fd0, 0x3f9c4a, 0xf0e6cf];
+  const geo = new THREE.BufferGeometry(), W = 0.17, H = 0.52, rows = 4, pos = [], idx = [];
+  for (let i = 0; i <= rows; i++) { const t = i / rows, w = W * (1 - t) + 0.004; pos.push(-w, -H * t, 0, w, -H * t, 0); if (i < rows) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); } }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+  const mat = std(0xffffff, 0.9, 0, { side: THREE.DoubleSide, envMapIntensity: 0.3 }); mat.userData.noPrepass = true;
+  mat.customProgramCacheKey = () => 'pennant';
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uWind = grassWind;
+    sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec4 pw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+      float gust = 0.55 + 0.45 * sin(uWind * 0.5 + pw.x * 0.12 + pw.z * 0.09), hang = -transformed.y;
+      transformed.z += hang * gust * (0.55 + 0.35 * sin(uWind * 5.2 - hang * 7.0 + pw.x * 1.7 + pw.z * 1.3));
+      transformed.x += hang * gust * 0.22 * sin(uWind * 3.1 + pw.x * 2.3 - pw.z);
+      transformed.y += hang * gust * 0.22;`);
+  };
+  const spots = [], rope = [], at = (a, y) => new V3(Math.sin(a) * R0, y, Math.cos(a) * R0);
+  for (let k = 0; k < POLES; k++) {
+    const a0 = (k / POLES) * Math.PI * 2, a1 = ((k + 1) / POLES) * Math.PI * 2;
+    if ([a0, a1].some(a => Math.abs(angWrap(a - Math.PI)) < 0.2)) continue; // the gate stays clear
+    let prev = null;
+    for (let i = 0; i <= PER; i++) {
+      const y = u => 5.75 - 0.75 * 4 * u * (1 - u), u = i / PER, p = at(lerp(a0, a1, u), y(u));
+      if (prev) rope.push(prev, p); prev = p;
+      if (i < PER) { const m = (i + 0.5) / PER, a = lerp(a0, a1, m); spots.push([at(a, y(m)), a, COLS[(k * 2 + i) % COLS.length]]); }
+    }
+  }
+  const im = new THREE.InstancedMesh(geo, mat, spots.length), d = new THREE.Object3D(), c = new THREE.Color();
+  spots.forEach(([p, a, col], i) => { d.position.copy(p); d.rotation.set(0, a + Math.PI, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c.set(col)); });
+  im.receiveShadow = true; im.frustumCulled = false; scene.add(im);
+  scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(rope), new THREE.LineBasicMaterial({ color: 0x2a1c10 })));
+  // soft contact shadows under the crates and barrels
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), gr = g.createRadialGradient(32, 32, 6, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(10,8,14,.85)'); gr.addColorStop(0.5, 'rgba(10,8,14,.5)'); gr.addColorStop(1, 'rgba(10,8,14,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  const discs = obstacles.map(o => {
+    const s = o.r * 3.4, q = new THREE.PlaneGeometry(s, s, 6, 6); q.rotateX(-Math.PI / 2); const at = q.attributes.position;
+    for (let i = 0; i < at.count; i++) { const x = at.getX(i) + o.x, z = at.getZ(i) + o.z; at.setXYZ(i, x, groundH(x, z) + 0.02, z); } return q;
+  });
+  const ao = new THREE.Mesh(mergeGeometries(discs), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  scene.add(ao);
+});
 
 // ============================================================ particles
 const particleSystems = [];
@@ -1525,8 +1600,108 @@ class Particles {
     this.wasAlive = alive;
   }
 }
-const fxAdd = new Particles(1800, true);   // fire, sparks, embers
-const fxNorm = new Particles(1400, false); // blood, dust, feathers
+const fxNorm = new Particles(1000, false); // blood, feathers, rain splashes: these need the ground under them, so they stay on the CPU
+
+// ---- GPU particles: fire, sparks, dust, smoke and impact flashes
+// A particle's whole flight follows from how it was thrown, so it is written to the buffer once, when it is born, and the
+// vertex shader works out where it is from its age (drag and gravity have a closed form). Nothing runs per particle on the
+// CPU, and only the new ones are uploaded. Each is a camera-facing quad that can stretch along its flight, so sparks are
+// streaks. Shapes: 0 a soft puff, 1 a ring (shock wave), 2 a four-pointed flash.
+class GpuParticles {
+  constructor(max, additive) {
+    this.max = max; this.i = 0; this.t = 0; this.until = -1; this.lo = Infinity; this.hi = -1;
+    const S = this.S = 20, g = this.geo = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+    this.data = new Float32Array(max * S); for (let i = 0; i < max; i++) this.data[i * S + 3] = -1e6;
+    const b = this.buf = new THREE.InstancedInterleavedBuffer(this.data, S); b.setUsage(THREE.DynamicDrawUsage);
+    ['aPos', 'aVel', 'aCol', 'aMove', 'aLook'].forEach((n, k) => g.setAttribute(n, new THREE.InterleavedBufferAttribute(b, 4, k * 4)));
+    g.instanceCount = max;
+    this.mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending, uniforms: { uT: { value: 0 } },
+      vertexShader: `attribute vec4 aPos, aVel, aCol, aMove, aLook; uniform float uT; varying vec4 vC; varying vec2 vQ; varying float vShape;
+        void main(){
+          float t = uT - aPos.w, life = aVel.w;                                   // aPos: place, birth · aVel: velocity, life
+          if (t < 0.0 || t >= life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+          float d = max(aMove.w, 0.01), e = exp(-d * t); vec3 g = vec3(0.0, aMove.z / d, 0.0); // aMove: size, growth, gravity, drag
+          vec3 p = aPos.xyz + g * t + (aVel.xyz - g) * (1.0 - e) / d, v = g + (aVel.xyz - g) * e;
+          if (p.y < aLook.z) { p.y = aLook.z; v = vec3(0.0); }                     // aLook: stretch, shape, the ground's height
+          float size = max(0.0, aMove.x + aMove.y * t);
+          vec4 mv = viewMatrix * vec4(p, 1.0); vec2 vv = (viewMatrix * vec4(v, 0.0)).xy; float s = length(vv);
+          vec2 al = s > 0.001 ? vv / s : vec2(0.0, 1.0);
+          mv.xy += aLook.x > 0.0 ? al * position.y * (size + s * aLook.x) + vec2(al.y, -al.x) * position.x * size : position.xy * size;
+          if (aLook.y > 0.5) mv.xyz *= max(0.2, 1.0 - 1.1 / length(mv.xyz)); // flashes and rings burst in front of the body that was struck
+          gl_Position = projectionMatrix * mv;
+          vC = vec4(aCol.rgb, aCol.a * min(1.0, (1.0 - t / life) * 1.6)); vQ = position.xy; vShape = aLook.y; }`,
+      fragmentShader: `varying vec4 vC; varying vec2 vQ; varying float vShape;
+        void main(){ float r = length(vQ), a;
+          if (vShape < 0.5) a = 1.0 - smoothstep(0.1, 0.5, r);
+          else if (vShape < 1.5) a = smoothstep(0.34, 0.46, r) * (1.0 - smoothstep(0.46, 0.5, r));
+          else { vec2 q = sqrt(abs(vQ) * 2.0); a = smoothstep(0.0, 0.6, 1.0 - q.x - q.y) * 0.9 + 0.2 * (1.0 - smoothstep(0.0, 0.3, r)); }
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(vC.rgb, vC.a * a); }`,
+    });
+    const m = this.mesh = new THREE.Mesh(g, this.mat); m.frustumCulled = false; m.renderOrder = 3; scene.add(m);
+    m.onBeforeRender = () => { this.lo = Infinity; this.hi = -1; }; // what was new has just been uploaded
+  }
+  emit(p, v, c, size, life, grav = -9.8, drag = 0.5, grow = 0, a = 1, stretch = 0, shape = 0) {
+    const i = this.i, D = this.data; this.i = (i + 1) % this.max;
+    D.set([p.x, p.y, p.z, this.t, v.x, v.y, v.z, life, c[0], c[1], c[2], a, size, grow, grav, drag, stretch, shape, groundH(p.x, p.z) + 0.03, 0], i * this.S);
+    this.until = Math.max(this.until, this.t + life);
+    this.lo = Math.min(this.lo, i); this.hi = Math.max(this.hi, i);
+    this.buf.clearUpdateRanges(); this.buf.addUpdateRange(this.lo * this.S, (this.hi - this.lo + 1) * this.S); this.buf.needsUpdate = true;
+  }
+  update(dt) { this.t += dt; this.mat.uniforms.uT.value = this.t; this.mesh.visible = this.t < this.until || time < 1; }
+}
+for (let i = 0; i < 12; i++) Math.random(); // the draws the old fire particles took, so the town stays as it was
+const fxAdd = unseeded(() => new GpuParticles(1800, true));   // fire, sparks, embers, flashes
+const fxDust = unseeded(() => new GpuParticles(700, false));  // dust, smoke
+
+// ---- marks on the ground: boot prints, the birds' three-toed tracks, scuffs where feet slid or a body landed, and scorch
+// marks. One instanced mesh with a small atlas (one draw call for all of them); each lies along the slope and fades with
+// age, and the oldest is reused.
+const Marks = unseeded(() => {
+  const N = TOUCH ? 120 : 260, T = 128, c = document.createElement('canvas'); c.width = T * 4; c.height = T;
+  const g = c.getContext('2d'), rnd = realRandom, el = (x, y, rx, ry, q = 0) => { g.beginPath(); g.ellipse(x, y, rx, ry, q, 0, 7); g.fill(); };
+  g.fillStyle = '#fff'; g.filter = 'blur(2px)';
+  el(64, 42, 20, 32); el(64, 98, 15, 17); // 0: a boot, toe up: sole and heel
+  g.globalCompositeOperation = 'destination-out'; g.filter = 'blur(1px)'; for (let i = 0; i < 5; i++) g.fillRect(42, 20 + i * 11, 44, 2.5); g.globalCompositeOperation = 'source-over';
+  g.filter = 'blur(2px)'; g.strokeStyle = '#fff'; g.lineCap = 'round'; // 1: three toes, a spur and claw points
+  for (const [q, l] of [[-0.62, 52], [0, 64], [0.62, 52], [Math.PI, 26]]) { const x = T * 1.5, y = 84; g.lineWidth = 11; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(q) * l * 0.8, y - Math.cos(q) * l * 0.8); g.stroke(); g.lineWidth = 4; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(q) * l * 1.1, y - Math.cos(q) * l * 1.1); g.stroke(); }
+  for (let i = 0; i < 26; i++) { const x = T * 2 + 64 + (rnd() - 0.5) * 62, y = 18 + rnd() * 40; g.strokeStyle = `rgba(255,255,255,${0.2 + rnd() * 0.6})`; g.lineWidth = 1.5 + rnd() * 5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 9, y + 25 + rnd() * 42); g.stroke(); } // 2: a scuff
+  g.filter = 'none'; { const x = T * 3.5, gr = g.createRadialGradient(x, 64, 0, x, 64, 50); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,.85)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(T * 3, 0, T, T); // 3: a scorch, burnt outward in rays
+    g.filter = 'blur(1px)'; for (let i = 0; i < 34; i++) { const q = rnd() * 6.28, l = 34 + rnd() * 26; g.strokeStyle = `rgba(255,255,255,${0.2 + rnd() * 0.5})`; g.lineWidth = 1 + rnd() * 3; g.beginPath(); g.moveTo(x + Math.cos(q) * 22, 64 + Math.sin(q) * 22); g.lineTo(x + Math.cos(q) * l, 64 + Math.sin(q) * l); g.stroke(); } }
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
+  const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2); geo.rotateY(Math.PI); // the top of the picture points along +Z
+  const info = new THREE.InstancedBufferAttribute(new Float32Array(N * 3).fill(-1e6), 3); geo.setAttribute('aMark', info); // tile, born, life
+  const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -2 });
+  const uT = { value: 0 };
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uT = uT;
+    sh.vertexShader = 'attribute vec3 aMark; uniform float uT; varying float vMark;\n' + sh.vertexShader
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\n  vMapUv = vec2((uv.x + aMark.x) * 0.25, uv.y); vMark = (aMark.x > 2.5 ? 0.92 : 0.5) * (1.0 - smoothstep(0.55, 1.0, (uT - aMark.y) / max(aMark.z, 0.001)));');
+    sh.fragmentShader = 'varying float vMark;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.a *= vMark; if (diffuseColor.a < 0.01) discard;');
+  };
+  const m = new THREE.InstancedMesh(geo, mat, N); m.frustumCulled = false; m.receiveShadow = true; m.renderOrder = 1;
+  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), n = new V3(), pos = new V3(), scl = new V3(), col = new THREE.Color();
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < N; i++) { m.setMatrixAt(i, zero); m.setColorAt(i, col.set(0)); }
+  scene.add(m); let at = 0;
+  function add(tile, x, z, yaw, w, l, color, life) {
+    if (Math.hypot(x, z) > 18) return;
+    const e = 0.12; n.set(groundH(x - e, z) - groundH(x + e, z), 2 * e, groundH(x, z - e) - groundH(x, z + e)).normalize();
+    q.setFromUnitVectors(UP, n).multiply(q2.setFromAxisAngle(UP, yaw));
+    M.compose(pos.set(x, groundH(x, z) + 0.012, z), q, scl.set(w, 1, l));
+    m.setMatrixAt(at, M); m.setColorAt(at, col.set(color)); info.setXYZ(at, tile, time, life);
+    m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = info.needsUpdate = true; at = (at + 1) % N;
+  }
+  return {
+    boot: (x, z, yaw) => add(0, x, z, yaw, 0.17, 0.33, 0x2a1d10, 26),
+    claw: (x, z, yaw, s) => add(1, x, z, yaw, 0.62 * s, 0.62 * s, 0x2a1d10, 26),
+    scuff: (x, z, yaw, s = 1) => add(2, x, z, yaw, 0.7 * s, 1.15 * s, 0x33230f, 22),
+    scorch: (x, z, s = 1) => add(3, x, z, realRandom() * 6.28, 2.1 * s, 2.1 * s, 0x080605, 55),
+    update() { uT.value = time; },
+    clear() { for (let i = 0; i < N; i++) m.setMatrixAt(i, zero); m.instanceMatrix.needsUpdate = true; },
+  };
+});
 
 // Blood on the ground, matte because it soaks into the earth (a glossy one mirrored the sky and turned pale): ragged splashes with flung drops and a thin, soaked-in rim, never two quite alike. Small ones are
 // flat cards; the pool under a fallen beast is a fine mesh laid over the terrain, so no hump cuts through it.
@@ -1591,14 +1766,24 @@ function bloodBurst(p, dir, n) {
 }
 function sparks(p, n) {
   for (let i = 0; i < n; i++) {
-    fxAdd.emit(p, tmpV.set(rand(-5, 5), rand(1, 5), rand(-5, 5)), [1.0, rand(0.6, 0.9), 0.4], rand(0.03, 0.06), rand(0.15, 0.4), -12, 1.5);
+    fxAdd.emit(p, tmpV.set(rand(-5, 5), rand(1, 5), rand(-5, 5)), [1.0, rand(0.6, 0.9), 0.4], rand(0.02, 0.045), rand(0.15, 0.45), -12, 1.5, 0, 1, 0.035);
   }
-  fxAdd.emit(p, tmpV.set(0, 0, 0), [1.0, 0.85, 0.6], 0.6, 0.08, 0, 0, 3);
+}
+// The moment of impact: a four-pointed flash, streaks thrown along the blow, and for the big ones a ring going out
+function impact(p, dir, power = 1, col = [1.0, 0.72, 0.32]) {
+  const still = tmpV.set(0, 0, 0);
+  fxAdd.emit(p, still, [1, 0.95, 0.82], 0.6 + 0.55 * power, 0.09 + 0.04 * power, 0, 0, 4, 0.95, 0, 2);
+  fxAdd.emit(p, still, col, 0.7 + 0.5 * power, 0.12, 0, 0, 3, 0.55);
+  if (power > 0.9) fxAdd.emit(p, still, col, 0.4, 0.26, 0, 0, 9 * power, 0.7, 0, 1);
+  for (let i = 0, n = 8 + 12 * power | 0; i < n; i++) {
+    const s = rand(3, 8) * (0.7 + 0.4 * power);
+    fxAdd.emit(p, tmpV.set(dir.x * s + rand(-2.6, 2.6), rand(-0.5, 4), dir.z * s + rand(-2.6, 2.6)), [col[0], col[1] * rand(0.8, 1.1), col[2]], rand(0.025, 0.05), rand(0.12, 0.32), -9, 3, 0, 1, 0.04);
+  }
 }
 function dust(p, n, spread = 0.5, strength = 1) {
   for (let i = 0; i < n; i++) {
     tmpV2.set(p.x + rand(-spread, spread), 0.1, p.z + rand(-spread, spread));
-    fxNorm.emit(tmpV2, tmpV.set(rand(-1, 1) * strength, rand(0.2, 0.9) * strength, rand(-1, 1) * strength), [0.42, 0.33, 0.23], rand(0.25, 0.5), rand(0.5, 1.0), 0.15, 2.0, 0.9, 0.32);
+    fxDust.emit(tmpV2, tmpV.set(rand(-1, 1) * strength, rand(0.2, 0.9) * strength, rand(-1, 1) * strength), [0.62, 0.48, 0.31], rand(0.25, 0.5), rand(0.5, 1.0), 0.15, 2.0, 0.9, 0.34 * (1 - 0.7 * groundWet.value)); // little dust off wet ground
   }
 }
 function feathers(p, n, col) {
@@ -1649,6 +1834,62 @@ class Trail {
 }
 const trail = new Trail();
 
+// where the ground's contact shadows lie this frame: the bodies first (the grass parts for these), then each foot
+const lowFoot = (a, b) => (a.matrixWorld.elements[13] < b.matrixWorld.elements[13] ? a : b); // the one that is down
+function updateContacts() {
+  const foot = (i, o, r) => { const e = o.matrixWorld.elements, h = e[13] - groundH(e[12], e[14]); contacts[i].set(e[12], e[14], r, 0.8 * (1 - smoothstep(0.12 * r / 0.22, 0.6, h))); };
+  const lying = P.state === 'down' || P.state === 'dead';
+  contacts[0].set(P.pos.x, P.pos.z, lying ? 1.0 : 0.6, 0.5 * (1 - clamp(P.jy / 1.2, 0, 0.8)));
+  const feet = CONTACTS > 5;
+  if (feet) { if (hero.j.lAn && !lying) { foot(5, hero.j.lAn, 0.22); foot(6, hero.j.rAn, 0.22); } else contacts[5].w = contacts[6].w = 0; }
+  for (let k = 0; k < 4; k++) {
+    const e = beasts[k], R = e?.rig;
+    if (!e) { contacts[1 + k].w = 0; if (feet) contacts[7 + k * 2].w = contacts[8 + k * 2].w = 0; continue; }
+    contacts[1 + k].set(e.pos.x, e.pos.z, 1.05 * e.s, 0.6 * (1 - clamp((R.body.position.y - 1.25) * 0.8, 0, 0.7)));
+    if (feet) { if (!e.dead) { foot(7 + k * 2, R.lAn, 0.32 * e.s); foot(8 + k * 2, R.rAn, 0.32 * e.s); } else contacts[7 + k * 2].w = contacts[8 + k * 2].w = 0; }
+  }
+}
+// Now and then the barrier grounds itself in the arena: a bolt well away from everyone, a burst of blue sparks, and a
+// scorch mark that stays for a while. It hurts nobody. Every half minute or so under a clear sky, more often in a storm.
+const ArenaBolt = unseeded(() => {
+  const SEG = 16, pos = new Float32Array((SEG + 1) * 4 * 3), across = [], idx = [];
+  for (let l = 0; l < 2; l++) for (let i = 0; i <= SEG; i++) { across.push(-1, l, 1, l); if (i < SEG) { const a = (l * (SEG + 1) + i) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('across', new THREE.Float32BufferAttribute(across, 2)); geo.setIndex(idx);
+  const mat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { k: { value: 0 } },
+    vertexShader: 'attribute vec2 across; varying vec2 vA; void main(){ vA = across; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform float k; varying vec2 vA; void main(){ float e = 1.0 - abs(vA.x); gl_FragColor = vA.y < 0.5 ? vec4(0.45, 0.62, 1.0, e * e * 0.55 * k) : vec4(0.92, 0.96, 1.0, min(1.0, e * 2.0) * k); }' });
+  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = 4; scene.add(m);
+  let next = 18, life = 0, first = true; const LIFE = 0.34, a = new V3(), still = new V3();
+  function strike(x, z) {
+    const y0 = groundH(x, z), rx = camera.position.z - z, rz = x - camera.position.x, l = Math.hypot(rx, rz) || 1, pts = [];
+    for (let i = 0; i <= SEG; i++) { const t = i / SEG, w = Math.min(1, t * 5) * 1.7; pts.push([x + rand(-w, w) + t * 9, y0 + 46 * t ** 1.3, z + rand(-w, w) - t * 6]); }
+    for (let k = 0; k < 2; k++) pts.forEach(([px, py, pz], i) => { const w = k ? 0.07 : 0.6; for (const s of [0, 1]) { const o = ((k * (SEG + 1) + i) * 2 + s) * 3, q = (s ? w : -w); pos[o] = px + rx / l * q; pos[o + 1] = py; pos[o + 2] = pz + rz / l * q; } });
+    geo.attributes.position.needsUpdate = true; life = LIFE;
+    a.set(x, y0 + 0.15, z);
+    fxAdd.emit(a, still, [0.5, 0.68, 1], 4.5, 0.3, 0, 0, 3, 0.6); fxAdd.emit(a, still, [0.6, 0.76, 1], 0.6, 0.4, 0, 0, 11, 0.8, 0, 1);
+    for (let i = 0; i < 46; i++) fxAdd.emit(a, tmpV.set(rand(-6, 6), rand(1.5, 8), rand(-6, 6)), [0.55, 0.72, 1], rand(0.03, 0.06), rand(0.25, 0.7), -11, 1.6, 0, 1, 0.04);
+    for (let i = 0; i < 10; i++) fxDust.emit(a, tmpV.set(rand(-0.5, 0.5), rand(0.5, 1.6), rand(-0.5, 0.5)), [0.2, 0.19, 0.2], rand(0.4, 0.7), rand(1.2, 2.4), 0.2, 1.2, 0.7, 0.35);
+    Marks.scorch(x, z, rand(0.8, 1.15));
+    const f = sky.material.uniforms; f.flash.value = 1; f.flashDir.value.set(x, 40, z).normalize();
+    const d = Math.hypot(x - P.pos.x, z - P.pos.z); shake = Math.max(shake, 0.3 * clamp(1.4 - d / 16, 0.2, 1)); SFX.zap?.(1, 0); SFX.thud?.();
+  }
+  return {
+    strike,
+    update(dt) {
+      m.visible = life > 0 || first; first = false;
+      if (life > 0) { life -= dt; mat.uniforms.k.value = Math.max(0, life / LIFE) * (0.55 + 0.45 * Math.sin(life * 95)); }
+      if (game.state !== 'play' && game.state !== 'between' || (next -= dt) > 0) return;
+      next = lerp(rand(24, 42), rand(8, 15), Weather.agitation);
+      camera.getWorldDirection(a); const view = Math.atan2(a.x, a.z);
+      for (let i = 0; i < 12; i++) { // somewhere in view, clear of everyone and of the wall
+        const q = view + rand(-0.6, 0.6), d = rand(6, 16), x = P.pos.x + Math.sin(q) * d, z = P.pos.z + Math.cos(q) * d;
+        if (Math.hypot(x, z) > 15.5 || beasts.some(e => Math.hypot(e.pos.x - x, e.pos.z - z) < 4.5)) continue;
+        strike(x, z); break;
+      }
+    },
+  };
+});
+
 // ============================================================ torches
 const torches = [];
 (function buildTorches() {
@@ -1677,7 +1918,7 @@ function updateTorches(dt, time) {
       const hot = Math.random();
       fxAdd.emit(tmpV2, tmpV.set(rand(-0.2, 0.2), rand(0.8, 1.8), rand(-0.2, 0.2)), [1.0, 0.35 + hot * 0.35, 0.08 + hot * 0.1], rand(0.25, 0.45), rand(0.35, 0.6), 1.5, 1.5, -0.5, 0.75);
       if (Math.random() < 0.04) fxAdd.emit(tmpV2, tmpV.set(rand(-0.6, 0.6), rand(1.5, 3), rand(-0.6, 0.6)), [1, 0.55, 0.2], 0.04, rand(1.5, 2.8), 0.4, 0.4);
-      if (Math.random() < 0.08) fxNorm.emit(tmpV2.setY(t.p.y + 0.5), tmpV.set(rand(-0.2, 0.2), 1.1, rand(-0.2, 0.2)), [0.12, 0.1, 0.1], 0.4, 1.6, 0.2, 0.6, 0.6, 0.25);
+      if (Math.random() < 0.08) fxDust.emit(tmpV2.setY(t.p.y + 0.5), tmpV.set(rand(-0.2, 0.2), 1.1, rand(-0.2, 0.2)), [0.12, 0.1, 0.1], 0.4, 1.6, 0.2, 0.6, 0.6, 0.25);
     }
     if (t.light) {
       const f = Math.sin(time * 11 + t.seed) * 0.5 + Math.sin(time * 23.7 + t.seed * 2) * 0.3 + Math.sin(time * 5.3 + t.seed) * 0.2;
@@ -1693,10 +1934,10 @@ function updateTorches(dt, time) {
 const Daylight = (() => {
   const q = new URLSearchParams(location.search);
   let fixed = q.has('hour') ? parseFloat(q.get('hour')) : null;
-  const st = { hour: 12, day: 1, dusk: 0, night: 0, torch: 1, sunI: 2.75, fillI: 1.1, hemiI: 0.55, fog: new THREE.Color(0x8e9296), fogWet: new THREE.Color(0x676d71) };
-  const SUN_C = new THREE.Color(0xffeccc), DUSK_C = new THREE.Color(0xff9a55), MOON_C = new THREE.Color(0x9fb4e0);
-  const HEMI_DAY = new THREE.Color(0xcfe0ff), HEMI_NIGHT = new THREE.Color(0x46588a), GROUND_DAY = new THREE.Color(0x6a5a40), GROUND_NIGHT = new THREE.Color(0x1c1914);
-  const FOG_DAY = new THREE.Color(0x8e9296), FOG_NIGHT = new THREE.Color(0x141922), FOG_DUSK = new THREE.Color(0x9a7f70);
+  const st = { hour: 12, rim: 0.5, day: 1, dusk: 0, night: 0, torch: 1, sunI: 2.75, fillI: 1.1, hemiI: 0.55, fog: new THREE.Color(0x8e9296), fogWet: new THREE.Color(0x676d71) };
+  const SUN_C = new THREE.Color(0xffe6b8), DUSK_C = new THREE.Color(0xff8a48), MOON_C = new THREE.Color(0x9fb4e0);
+  const HEMI_DAY = new THREE.Color(0xbcd8ff), HEMI_NIGHT = new THREE.Color(0x5670b4), GROUND_DAY = new THREE.Color(0x9a7a4c), GROUND_NIGHT = new THREE.Color(0x1c1914);
+  const FOG_DAY = new THREE.Color(0x9fb8cc), FOG_NIGHT = new THREE.Color(0x141922), FOG_DUSK = new THREE.Color(0x9a7f70);
   const moon = new V3();
   function update() {
     const now = new Date();
@@ -1711,7 +1952,7 @@ const Daylight = (() => {
     // one directional light: the sun while it is up, the moon after it sets (it is dim around the switch, so no pop)
     if (SUN_DIR.y > 0.0) {
       sun.position.copy(SUN_DIR).multiplyScalar(60); sun.color.copy(SUN_C).lerp(DUSK_C, st.dusk);
-      st.sunI = 2.75 * smoothstep(0.0, 0.2, SUN_DIR.y);
+      st.sunI = 3.5 * smoothstep(0.0, 0.2, SUN_DIR.y);
     } else {
       sun.position.copy(moon).multiplyScalar(60); sun.color.copy(MOON_C);
       st.sunI = 1.45 * smoothstep(0.0, 0.18, -SUN_DIR.y); // a bright moon: the fight has to stay readable at night
@@ -1720,14 +1961,15 @@ const Daylight = (() => {
     // twilight: the sun is on the horizon and the moon not yet up, so neither lights much; the glowing sky does, so the
     // sky light rises around the switch (without it, dawn and dusk were darker than midnight)
     const twi = Math.exp(-((SUN_DIR.y / 0.12) ** 2)), TWI_F = 1.6;
-    st.fillI = 1.1 * lerp(0.5, 1, st.day) * (1 + TWI_F * 0.5 * twi); st.hemiI = 0.55 * lerp(0.95, 1, st.day) * (1 + TWI_F * twi);
+    st.fillI = 1.1 * lerp(0.5, 1, st.day) * (1 + TWI_F * 0.5 * twi); st.hemiI = 1.05 * lerp(1.15, 1, st.day) * (1 + TWI_F * twi);
     hemi.color.copy(HEMI_NIGHT).lerp(HEMI_DAY, st.day); hemi.groundColor.copy(GROUND_NIGHT).lerp(GROUND_DAY, st.day);
     st.fog.copy(FOG_NIGHT).lerp(FOG_DAY, st.day).lerp(FOG_DUSK, st.dusk * 0.55);
     st.fogWet.copy(FOG_NIGHT).lerp(new THREE.Color(0x676d71), st.day);
     st.torch = 1 + 0.9 * st.night;
+    st.rim = lerp(0.16, 0.34, st.day) + 0.2 * st.dusk; // the fighters' rim light: less at night, when it already stands out against the dark
     const u = sky.material.uniforms; u.dayK.value = st.day; u.duskK.value = st.dusk; u.moonDir.value.copy(moon);
     let bright = 1; try { bright = settings.bright; } catch (e) { /* settings aren't loaded yet on the first call */ }
-    renderer.toneMappingExposure = 0.9 * bright * (1 + 0.6 * st.night);
+    renderer.toneMappingExposure = 1.0 * bright * (1 + 0.5 * st.night);
   }
   update();
   return { st, update, get torch() { return st.torch; }, setHour(hh) { fixed = hh; update(); } };
@@ -1779,7 +2021,7 @@ const Weather = (() => {
     sky.material.uniforms.overcast.value = c;
     const D = Daylight.st;
     scene.fog.color.lerpColors(D.fog, D.fogWet, c); scene.fog.density = FOG_D * (1 + 0.9 * c);
-    sun.intensity = D.sunI * (1 - 0.62 * c); coldFill.intensity = D.fillI * (1 - 0.35 * c); hemi.intensity = D.hemiI * (1 + 0.15 * c);
+    rimK.value = D.rim * (1 + 0.35 * c); sun.intensity = D.sunI * (1 - 0.62 * c); coldFill.intensity = D.fillI * (1 - 0.35 * c); hemi.intensity = D.hemiI * (1 + 0.15 * c);
     for (const [m, r, c] of wetMats) { m.roughness = r * (1 - 0.3 * w); m.color.copy(c).multiplyScalar(1 - 0.22 * w); } // darker from its own colour (it used to reset the dark wood's tint to white)
     groundWet.value = w;
     // re-take the sky reflection when the clouds or the time of day have changed enough
@@ -2683,7 +2925,7 @@ function skinGeometry(geometry) {
 }
 const KNEE_L = BODY_JOINTS.indexOf('KneeL'); // the right knee is two further on
 const ANKLE = { y: 0.125, z: -0.035, sole: 0.08, toe: 0.17, heel: 0.06 }; // where it sits, and how far the sole reaches from it
-function bendBody(model, f) {
+function bendBody(model, f, colorMap) {
   const bones = BODY_JOINTS.map(f), parts = [];
   f('Body').traverse(o => { if (o.isMesh) parts.push(o); });
   for (const b of bones) b.rotation.z = b.userData.bind || 0;
@@ -2704,12 +2946,55 @@ function bendBody(model, f) {
       const t = smoothstep(ANKLE.y + 0.05, ANKLE.y - 0.03, at.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld).y);
       if (t > 0) { J.setComponent(i, 3, BODY_JOINTS.length + a / 2); W.setComponent(i, 3, w * t); W.setComponent(i, k, w * (1 - t)); }
     }
+    clothWeights(g, colorMap);
     const m = new THREE.SkinnedMesh(g, o.material); m.name = o.name + 'Skinned'; m.castShadow = m.receiveShadow = true;
     m.frustumCulled = false; // its bounds are those of the rest pose
     model.add(m); m.bind(skeleton, o.matrixWorld); o.removeFromParent();
   }
   for (const b of bones) b.rotation.z = 0;
   model.updateMatrixWorld(true);
+}
+// Secondary motion for the hero: his red mantle and the hem of his gambeson lag behind him, swing past and flutter. They
+// are part of his one-piece body, so there is no cloth to simulate: `clothWeights` finds them once (the mantle by its red in
+// the colour map, the hem by being tied to the hips below the belt), one spring says how far the cloth trails, and the
+// vertex shader moves it. The scabbard swings on the same spring.
+const cloth = { off: { value: new V3() }, flut: { value: 0 }, t: { value: 0 }, vel: new V3(), last: new V3(), yaw: 0 };
+function clothMotion(mat) {
+  mat.userData.moreKey = 'cloth';
+  mat.userData.moreCompile = sh => {
+    Object.assign(sh.uniforms, { uCloth: cloth.off, uFlut: cloth.flut, uClothT: cloth.t });
+    sh.vertexShader = 'attribute float aCloth; uniform vec3 uCloth; uniform float uFlut, uClothT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      transformed += aCloth * uCloth * (0.8 + 0.2 * sin(position.x * 14.0 + position.z * 9.0));
+      transformed += objectNormal * aCloth * uFlut * sin(uClothT * 11.0 + position.y * 26.0 + position.x * 17.0);`);
+  };
+}
+function clothWeights(g, map) {
+  const p = g.attributes.position, uv = g.attributes.uv, J = g.attributes.skinIndex, W = g.attributes.skinWeight; if (!map?.image || !uv) return;
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(map.image, 0, 0, S, S);
+  const D = x.getImageData(0, 0, S, S).data, sums = new Map(), w = new Float32Array(p.count);
+  const key = i => `${Math.round(p.getX(i) * 400)},${Math.round(p.getY(i) * 400)},${Math.round(p.getZ(i) * 400)}`; // vertices split along a seam must move together
+  for (let i = 0; i < p.count; i++) {
+    const k = (clamp(uv.getY(i) * S | 0, 0, S - 1) * S + clamp(uv.getX(i) * S | 0, 0, S - 1)) * 4, r = D[k], y = p.getY(i);
+    const red = smoothstep(1.5, 2.1, r / Math.max(1, D[k + 1], D[k + 2])) * smoothstep(35, 60, r);
+    let hips = 0; for (let q = 0; q < 4; q++) if (J.getComponent(i, q) === 0) hips += W.getComponent(i, q);
+    const v = Math.max(red * smoothstep(1.58, 1.42, y) * smoothstep(1.28, 1.34, y) * smoothstep(0.34, 0.26, Math.abs(p.getX(i))), hips * 0.8 * smoothstep(0.92, 0.72, y));
+    const a = sums.get(key(i)) || [0, 0]; a[0] += v; a[1]++; sums.set(key(i), a);
+  }
+  for (let i = 0; i < p.count; i++) { const a = sums.get(key(i)); w[i] = a[0] / a[1]; }
+  g.setAttribute('aCloth', new THREE.BufferAttribute(w, 1));
+}
+const clothV = new V3();
+function updateCloth(dt) {
+  if (dt <= 0) return;
+  const C = cloth, yaw = hero.root.rotation.y, c = Math.cos(yaw), s = Math.sin(yaw), spin = clamp(angWrap(yaw - C.yaw) / dt, -14, 14); C.yaw = yaw;
+  // it trails his speed, is thrown by changes of it, and swings out as he turns (all in his own frame)
+  const ax = clamp((P.vel.x - C.last.x) / dt, -60, 60), az = clamp((P.vel.z - C.last.z) / dt, -60, 60); C.last.copy(P.vel);
+  const wx = -P.vel.x * 0.011 - ax * 0.0011, wz = -P.vel.z * 0.011 - az * 0.0011, lim = 0.075;
+  clothV.set(clamp(wx * c - wz * s - spin * 0.007, -lim, lim), clamp(-P.vy * 0.01 * (P.jy > 0) + Math.abs(spin) * 0.002, -0.03, 0.05), clamp(wx * s + wz * c, -lim, lim));
+  const o = C.off.value; C.vel.addScaledVector(clothV.sub(o), 190 * dt).multiplyScalar(Math.exp(-9 * dt)); o.addScaledVector(C.vel, dt);
+  if (o.length() > 0.1) o.setLength(0.1);
+  C.t.value += dt; C.flut.value = 0.003 + 0.0014 * Math.min(6, Math.hypot(P.vel.x, P.vel.z)) + 0.003 * Weather.rain;
+  const sh = hero.sheath; if (sh) { const b = sh.userData.base ||= sh.rotation.clone(); sh.rotation.x = b.x + o.z * 3.2; sh.rotation.z = b.z - o.x * 2.6; }
 }
 // Blender-built hero (tools/build_hero.py -> models/hero.glb); swapped in place of the primitive hero at load.
 function buildHeroGLB(tpl, tex = {}) {
@@ -2724,13 +3009,14 @@ function buildHeroGLB(tpl, tex = {}) {
     brass: std(0x6b5230, 1.15, 0.8, { ...vc, roughnessMap: metalRough, envMapIntensity: 0.4 }),
     metal: std(0xb8c0c8, 0.6, 1.0, { ...vc, roughnessMap: metalRough, emissive: 0x000000, envMapIntensity: 0.75 }),
   };
+  rimHighlight(M.body, 0x9fc8ff).userData.rimC.value.multiplyScalar(1.7); clothMotion(M.body);
   const model = tpl.clone(true);
   model.traverse(o => { if (o.isMesh) { o.material = M[(o.material.name || '').toLowerCase()] || M.leather; o.castShadow = true; o.receiveShadow = true; } });
   const f = n => model.getObjectByName(n);
   const root = new THREE.Group(); root.rotation.order = 'YXZ'; root.add(model);
   const j = { hips: f('Hips'), spine: f('Spine'), neck: f('Neck'), lSh: f('ShoulderL'), lEl: f('ElbowL'), lHa: f('HandL'),
     rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'), lHip: f('HipL'), lKn: f('KneeL'), rHip: f('HipR'), rKn: f('KneeR') };
-  bendBody(model, f); j.lAn = f('AnkleL'); j.rAn = f('AnkleR');
+  bendBody(model, f, tex.color); j.lAn = f('AnkleL'); j.rAn = f('AnkleR');
   const sword = f('Sword'), scab = f('Scabbard');
   sword.removeFromParent(); scab.removeFromParent();
   const mk = z => { const o = new THREE.Object3D(); o.position.z = z; sword.add(o); return o; };
@@ -2786,13 +3072,22 @@ const P = {
   hitSet: new Set(), iframes: 0, stunDur: 0, gait: 0, lastSg: 1, stDelay: 0, swapDone: false, swungSound: false, dodgeDir: new V3(),
   combo: 0, comboT: 0, sheathing: false, ghostHp: 100, gaitW: 0, bank: 0, prevYaw: Math.PI, visYaw: 0, seg: -1, swingId: 0, hurtBack: false, jy: 0, vy: 0, jumpVel: new V3(),
 };
+// Squash and stretch: a damped spring on the height, for the hero and every bird. A blow or a landing squashes them at once
+// (and hit stop holds that frame), then they spring back past their height and settle. `sq` > 0 is squashed; the width
+// makes up for it.
+const SQ_MAX = 0.24;
+const squash = (o, v) => { o.sq = clamp((o.sq || 0) + v, -SQ_MAX, SQ_MAX); o.sqV = 0; };
+function springSquash(o, dt) {
+  o.sq ||= 0; o.sqV ||= 0; // in short steps, so a slow frame can't blow it up
+  for (let left = dt; left > 0; left -= 0.012) { const h = Math.min(left, 0.012); o.sqV += (-o.sq * 330 - o.sqV * 15) * h; o.sq += o.sqV * h; }
+}
 // He goes over onto his back, `T` seconds from P.t = 0. True on the step he hits the ground.
 const DIE_T = 0.55; // how long that takes when he is killed
 function fallBack(T, push, dt) {
   const f = toppled(P.t, T, push), hit = P.t >= T && P.t - dt < T;
   hero.root.rotation.x = -1.45 * f;
   hero.root.position.y = groundH(P.pos.x, P.pos.z) + P.jy + 0.12 * f;
-  if (hit) { dust(P.pos, 14, 0.9, 1.3); shake = Math.max(shake, 0.2); }
+  if (hit) { dust(P.pos, 18, 0.9, 1.5); shake = Math.max(shake, 0.25); Marks.scuff(P.pos.x, P.pos.z, P.yaw, 1.5); }
   return hit;
 }
 // knocked down or getting up: no control, no turning
@@ -2831,16 +3126,24 @@ const beakTex = detailTex((x, s) => {
   for (let i = 0; i < 9; i++) { const py = rand(0, s); wrapDraw(x, s, (ox, oy) => { x.strokeStyle = 'rgba(60,60,60,.35)'; x.lineWidth = rand(1, 2.2); x.beginPath(); x.moveTo(ox, py + oy); x.bezierCurveTo(ox + s * 0.3, py + oy + rand(-6, 6), ox + s * 0.6, py + oy + rand(-6, 6), ox + s, py + oy); x.stroke(); }); } // growth rings
   for (let i = 0; i < 20; i++) { const px = rand(0, s), py = rand(0, s), r = rand(10, 34); wrapDraw(x, s, (ox, oy) => { const gr = x.createRadialGradient(px + ox, py + oy, 0, px + ox, py + oy, r); gr.addColorStop(0, 'rgba(70,70,70,.35)'); gr.addColorStop(1, 'rgba(70,70,70,0)'); x.fillStyle = gr; x.fillRect(px + ox - r, py + oy - r, 2 * r, 2 * r); }); }
 });
-// The lock-on highlight as a rim light: a warm glow only where the surface turns away from the viewer, along the
-// silhouette, so the feathers keep their colour and texture (a flat emissive tint used to wash them out)
-function rimHighlight(mat) {
-  const hl = { value: 0 }; mat.userData.hl = hl; mat.userData.extraKey = 'rim';
-  mat.userData.extraCompile = sh => {
-    sh.uniforms.uHl = hl;
-    sh.fragmentShader = 'uniform float uHl;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      { float rim = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-        totalEmissiveRadiance += vec3(1.0, 0.68, 0.28) * uHl * pow(rim, 7.0) * 0.07; } // just a hint of gold on the outline`);
+// Rim light on the fighters (a Fresnel term): the edges that turn away from the viewer catch the light, more from above,
+// so both stand clear of the background. The hero's is cool, the birds' a warm orange, which also tells them apart at a glance.
+// The lock-on highlight strengthens it to gold on the locked bird. `fl` is the hit flash: the whole body goes hot for an instant.
+const rimK = { value: 0.5 };
+function rimHighlight(mat, color = 0xff7a34) {
+  const hl = { value: 0 }, fl = { value: 0 }, c = { value: new THREE.Color(color) }; Object.assign(mat.userData, { hl, fl, rimC: c, extraKey: 'rim' });
+  const add = mat.userData.extraCompile = sh => {
+    Object.assign(sh.uniforms, { uHl: hl, uFl: fl, uRimC: c, uRimK: rimK });
+    sh.fragmentShader = 'uniform float uHl, uFl, uRimK; uniform vec3 uRimC;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      { vec3 rimN = normalize(vNormal); float fres = 1.0 - clamp(dot(rimN, normalize(vViewPosition)), 0.0, 1.0);
+        float sky = smoothstep(-0.5, 0.8, dot(rimN, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+        totalEmissiveRadiance += uRimC * uRimK * pow(fres, 3.0) * (0.15 + 0.85 * sky);
+        totalEmissiveRadiance += vec3(1.0, 0.68, 0.28) * uHl * pow(fres, 4.0) * 0.5;   // locked on
+        totalEmissiveRadiance += vec3(1.0, 0.5, 0.3) * uFl * (0.16 + 0.8 * fres * fres); }`);
   };
+  if (!Object.hasOwn(mat, 'onBeforeCompile')) { // triplanarDetail runs extraCompile itself; plain materials need it hooked up
+    mat.onBeforeCompile = sh => { add(sh); mat.userData.moreCompile?.(sh); }; mat.customProgramCacheKey = () => 'rim' + (mat.userData.moreKey || '');
+  }
   return mat;
 }
 function beastMaterials(pal) {
@@ -3014,6 +3317,8 @@ class Beast {
     this.skill = Math.min(0.45, 0.04 + 0.07 * (level - 1)); this.reacted = -1;
     this.rig.root.position.copy(this.pos);
   }
+  // the foot that has just come down leaves its print
+  track() { const e = lowFoot(this.rig.lAn, this.rig.rAn).matrixWorld.elements; Marks.claw(e[12] + Math.sin(this.yaw) * 0.2 * this.s, e[14] + Math.cos(this.yaw) * 0.2 * this.s, this.yaw, this.s); }
   setState(s) { this.state = s; this.t = 0; this.hitDone = false; }
   forward() { return this.fwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
   takeHit(dmg, dir, heavy, flank = false) {
@@ -3023,7 +3328,10 @@ class Beast {
     popText(hp, String(dmg), heavy ? 'crit' : '');
     bloodBurst(hp, dir, heavy ? 34 : 20);
     feathers(hp, heavy ? 6 : 3, [this.pal.plume >> 16 & 255, this.pal.plume >> 8 & 255, this.pal.plume & 255].map(v => v / 255 * 0.6));
-    hitStop = heavy ? 0.12 : 0.07; shake = Math.max(shake, heavy ? 0.55 : 0.3); SFX.hit(heavy);
+    const kill = this.hp <= 0, power = kill ? 1.7 : heavy ? 1.3 : flank ? 1 : 0.6; // the weight of the blow drives everything below
+    hitStop = Math.max(hitStop, kill ? 0.17 : heavy ? 0.14 : flank ? 0.1 : 0.07); shake = Math.max(shake, heavy || kill ? 0.55 : 0.3); SFX.hit(heavy);
+    impact(hp, dir, power); squash(this, 0.08 + 0.08 * power); this.hitDir = dir.clone(); cameraPunch(dir, power);
+    if (heavy || kill) Marks.scuff(this.pos.x + dir.x * 0.6, this.pos.z + dir.z * 0.6, Math.atan2(dir.x, dir.z), 1.2 * this.s);
     if (this.hp <= 0) { this.die(dir); return; }
     this.hitChain = time - this.lastHit < 1.7 ? this.hitChain + 1 : 1; this.lastHit = time;
     if (this.state === 'lunge' && !heavy && !flank) return; // hyper-armour mid-charge, except against a cut from behind
@@ -3146,7 +3454,7 @@ class Beast {
       case 'dead':
         faceK = 0; velK = 3; this.deadT += dt;
         if (!this.fell && this.deadT >= FALL_T) { // the body meets the sand, whatever slow motion or a pause did to the clock
-          this.fell = true; SFX.thud(); dust(this.pos, 22, 1.2, 1.6); addPool(this.pos.x, this.pos.z, 1.15 * this.s);
+          this.fell = true; SFX.thud(); dust(this.pos, 30, 1.2, 1.9); shake = Math.max(shake, 0.28 * this.s); addPool(this.pos.x, this.pos.z, 1.15 * this.s);
         }
         break;
     }
@@ -3176,7 +3484,7 @@ class Beast {
       T.la -= Math.max(0, c) * 0.4 * amp; T.ra -= Math.max(0, -c) * 0.4 * amp;
       T.by += Math.abs(c) * 0.08 * amp - 0.05 * amp; T.bz = s * 0.06 * amp; T.bx = 0.12 * amp;
       T.n1 += Math.sin(this.gait * 2) * 0.12 * amp + 0.15 * amp;
-      const sg = Math.sign(s); if (sg !== this.lastSg) { this.lastSg = sg; if (dist < 22) SFX.step(true); if (speed > 4) dust(this.pos, 2, 0.4); }
+      const sg = Math.sign(s); if (sg !== this.lastSg) { this.lastSg = sg; if (dist < 22) SFX.step(true); if (speed > 4) dust(this.pos, 3, 0.4); this.track(); }
     } else {
       T.by += Math.sin(time * 2.2 + this.seed) * 0.012;
       T.n1 += Math.sin(time * 1.5 + this.seed) * 0.04;
@@ -3195,11 +3503,12 @@ class Beast {
       case 'lungeRec': { const u = Math.min(1, t / 0.9); T.bx = lerp(0.3, 0, u); T.n1 = lerp(1.2, 0.6, u); T.jaw = 0.3 * (1 - u); break; }
       case 'stagger': T.bx = -0.32; T.bz = this.stagRoll; T.n1 = -0.2; T.n2 = -0.55; T.hx = 0.55; T.jaw = 0.6; T.hy = this.stagRoll * 2; k = 22; break;
       case 'hop': { const u = Math.min(1, t / 0.45); T.lk = 1.8; T.rk = 1.8; T.lh = -1.0; T.rh = -1.0; T.by = 1.2 + Math.sin(u * Math.PI) * 0.75; T.bx = -0.25; T.n1 = 0.1; T.jaw = 0.4; k = 18;
-        if (u >= 1 && !this.landed) { this.landed = true; dust(this.pos, 10, 0.8, 1.2); SFX.step(true); } break; }
+        if (u >= 1 && !this.landed) { this.landed = true; dust(this.pos, 14, 0.8, 1.4); squash(this, 0.16); Marks.scuff(this.pos.x, this.pos.z, Math.atan2(this.vel.x, this.vel.z), 1.1 * this.s); SFX.step(true); } break; }
       case 'taunt': T.jaw = 0.25 + Math.sin(time * 9) * 0.2; T.n1 = 0.2 + Math.sin(time * 3) * 0.2; break;
       case 'dead': T.by = 0.72; T.n1 = 1.2; T.n2 = 0.7; T.hx = 0.4; T.jaw = 0.55; T.lh = -1.4; T.rh = -1.15; T.lk = 0.3; T.rk = 0.45; T.la = 0.2; T.ra = 0.2; T.hy = 0; T.ty = 0; k = 5; break;
     }
     if (st !== 'hop') this.landed = false;
+    { const L = this.lag ||= { x: 0, y: 0, vx: 0, vy: 0 }; R.tail.rotation.y -= L.y; R.tail.rotation.x -= L.x; R.n2.rotation.y += L.y * 0.25; }
     const set = (o, x, y, z) => { o.rotation.x = damp(o.rotation.x, x, k, dt); o.rotation.y = damp(o.rotation.y, y, k, dt); o.rotation.z = damp(o.rotation.z, z, k, dt); };
     R.body.position.y = damp(R.body.position.y, T.by, k, dt);
     set(R.body, T.bx, 0, T.bz);
@@ -3207,7 +3516,22 @@ class Beast {
     set(R.jaw, T.jaw, 0, 0); set(R.tail, T.tx, T.ty, 0);
     set(R.lHip, T.lh, 0, 0); set(R.lKn, T.lk, 0, 0); set(R.lAn, T.la, 0, 0);
     set(R.rHip, T.rh, 0, 0); set(R.rKn, T.rk, 0, 0); set(R.rAn, T.ra, 0, 0);
+    // secondary motion: the tail trails the body's turns and rushes, and swings past when it stops (laid over the pose, so
+    // it is taken off again before the pose is eased, above)
+    const turn = clamp(angWrap(this.yaw - (this.yaw0 ?? this.yaw)) / Math.max(dt, 1e-3), -9, 9), rush = clamp(speed, 0, 9); this.yaw0 = this.yaw;
+    const L = this.lag; if (st !== 'dead' && dt > 0) {
+      const h = Math.min(dt, 0.02); L.vy += ((clamp(-turn * 0.16, -0.8, 0.8) - L.y) * 130 - L.vy * 8) * h; L.y += L.vy * h;
+      L.vx += (((rush - (L.rush ?? rush)) * 0.35 + (this.flash > 0 ? -0.5 : 0) - L.x) * 130 - L.vx * 8) * h; L.x += L.vx * h; L.rush = damp(L.rush ?? rush, rush, 7, dt);
+    }
+    R.tail.rotation.y += L.y; R.tail.rotation.x += L.x; R.n2.rotation.y -= L.y * 0.25;
+    // squash and stretch: hits and landings squash it, the charge and the peck draw it out along its line, the crouch
+    // before a charge gathers it
+    const S0 = R.base ||= R.root.scale.clone(); springSquash(this, dt);
+    this.ln = damp(this.ln || 0, st === 'lunge' ? 0.14 : st === 'peck' ? 0.09 : st === 'lungeWind' ? -0.09 : 0, st === 'peck' ? 40 : 14, dt);
+    const sq = st === 'dead' && this.deadT > FALL_T ? 0 : this.sq; if (st === 'dead') this.ln = 0;
+    R.root.scale.set(S0.x * (1 + sq * 0.55 - this.ln * 0.35), S0.y * (1 - sq - this.ln * 0.35), S0.z * (1 + sq * 0.55 + this.ln));
     R.root.position.copy(this.pos); R.root.position.y = groundH(this.pos.x, this.pos.z);
+    if (this.flash > 0 && this.hitDir) R.root.position.addScaledVector(this.hitDir, Math.sin(realT * 95) * 0.04 * this.flash / 0.12); // shudders while hit stop holds it
     R.root.rotation.y = this.yaw;
     // the poses turn the legs without minding where the feet end up: a peck drove them up to 20 cm into the ground. Lift
     // the bird until its lowest toe or heel stands on it (never lower it: a stride and a leap have air under them)
@@ -3227,7 +3551,7 @@ class Beast {
     // focus highlight (as in medieval-sim): the locked beast glows a soft, breathing gold; the one you'd lock next, fainter
     this.hlv = damp(this.hlv || 0, this.hl || 0, 10, dt);
     const h = this.hlv * (0.7 + 0.3 * Math.sin(time * 6));
-    for (const m of R.flashMats) { m.emissive.setRGB(0.6 * f, 0.08 * f, 0.04 * f); if (m.userData.hl) m.userData.hl.value = h; } // hit flash; lock-on rim
+    for (const m of R.flashMats) { if (m.userData.hl) { m.userData.hl.value = h; m.userData.fl.value = f; } } // hit flash; lock-on rim
     const tele = st === 'lungeWind' || st === 'peckWind' ? 1 : 0;
     R.M.eye.emissiveIntensity = damp(R.M.eye.emissiveIntensity, st === 'dead' ? 0 : (R.glow || 2.4) + tele * (R.glow ? 1.6 : 5), 10, dt);
   }
@@ -3236,7 +3560,7 @@ class Beast {
 
 // ============================================================ combat glue
 // Lock-on with the sword drawn: off by default on desktop (hold LMB / E, or press Tab, to lock); on by default on touch.
-let hitStop = 0, slowMo = 0, shake = 0, time = 0, lockOn = TOUCH;
+let hitStop = 0, slowMo = 0, shake = 0, time = 0, realT = 0, lockOn = TOUCH;
 const vignette = document.getElementById('vignette');
 let vignetteA = 0;
 
@@ -3291,8 +3615,9 @@ function hitPlayer(e, dmg, heavy) {
     const cost = heavy ? 38 : 16;
     const sp = hero.swordMid.getWorldPosition(new V3());
     if (P.st >= cost) {
-      P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(sp, 22); shake = Math.max(shake, 0.18);
-      P.vel.copy(dir).multiplyScalar(heavy ? 5 : 2); hitStop = 0.06; popText(sp, 'PARRY', 'block');
+      P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18);
+      if (heavy) Marks.scuff(P.pos.x + dir.x * 0.4, P.pos.z + dir.z * 0.4, Math.atan2(dir.x, dir.z), 1);
+      P.vel.copy(dir).multiplyScalar(heavy ? 5 : 2); hitStop = heavy ? 0.12 : 0.08; popText(sp, 'PARRY', 'block');
       e.onBlocked(heavy); return true;
     }
     P.st = 0; SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
@@ -3305,7 +3630,8 @@ function hitPlayer(e, dmg, heavy) {
   const hp = P.pos.clone().add(new V3(0, 1.35, 0));
   popText(hp, String(dmg), 'player');
   bloodBurst(hp, dir, 14);
-  shake = Math.max(shake, heavy ? 0.6 : 0.35); hitStop = 0.06; vignetteA = 1;
+  shake = Math.max(shake, heavy ? 0.6 : 0.35); hitStop = heavy ? 0.1 : 0.06; vignetteA = 1; squash(P, heavy ? 0.16 : 0.09); cameraPunch(dir, heavy ? 1.2 : 0.7);
+  impact(hp, dir, heavy ? 0.9 : 0.45, [1.0, 0.36, 0.2]);
   P.pain = Math.min(1.6, (P.pain || 0) + (heavy ? 1.2 : 0.8)); P.painSeed = rand(0, 10);
   P.combo = 0;
   if (P.hp <= 0) { P.hp = 0; P.state = 'dead'; P.t = 0; SFX.scream(); P.pain = 2; P.vel.copy(dir).multiplyScalar(3); onPlayerDeath(); return true; }
@@ -3393,7 +3719,7 @@ function updatePlayer(dt) {
   const startDodge = () => {
     P.state = 'dodge'; P.t = 0; P.st -= 18; P.stDelay = 0.6; P.iframes = 0.28;
     const dirx = (target && (lf || rt)) ? rightV.clone().multiplyScalar(rt ? 1 : -1) : fwdV.clone().multiplyScalar(-1);
-    P.dodgeDir.copy(dirx); SFX.dodge(); dust(P.pos, 5, 0.3, 0.8); trail.samples.length = 0;
+    P.dodgeDir.copy(dirx); SFX.dodge(); dust(P.pos, 9, 0.35, 1); squash(P, -0.09); Marks.scuff(P.pos.x + dirx.x * 0.5, P.pos.z + dirx.z * 0.5, Math.atan2(dirx.x, dirx.z), 0.8); trail.samples.length = 0;
   };
   const startDraw = () => { P.state = 'draw'; P.t = 0; P.swapDone = false; P.sheathing = P.drawn; };
   // a jump: a ballistic hop (gravity 14 m/s²) that keeps the run-up's momentum, with a little steering in the air
@@ -3401,7 +3727,7 @@ function updatePlayer(dt) {
     P.state = 'jump'; P.t = 0; P.vy = 4.9; P.jumpVel.set(P.vel.x, 0, P.vel.z);
     if (fwd && P.jumpVel.length() < 2) P.jumpVel.addScaledVector(fwdV, 2);
     if (P.drawn) { P.st -= 8; P.stDelay = 0.5; }
-    SFX.dodge(); dust(P.pos, 4, 0.3, 0.6); trail.samples.length = 0;
+    SFX.dodge(); dust(P.pos, 4, 0.3, 0.6); squash(P, -0.1); trail.samples.length = 0;
   };
 
   switch (P.state) {
@@ -3520,7 +3846,7 @@ function updatePlayer(dt) {
       if (fw) desired.addScaledVector(fwdV, 1.5); if (bw) desired.addScaledVector(fwdV, -1);
       if (!target) { if (lf) P.yaw += 1.6 * dt; if (rt) P.yaw -= 1.6 * dt; }
       tp = P.vy > 0 ? POSE.jumpUp : POSE.jumpDown; k = 12;
-      if (P.jy <= 0 && P.vy < 0) { P.jy = 0; P.vy = 0; P.state = 'land'; P.t = 0; SFX.step(true); dust(P.pos, 6, 0.4, 0.8); }
+      if (P.jy <= 0 && P.vy < 0) { P.jy = 0; P.vy = 0; P.state = 'land'; P.t = 0; SFX.step(true); dust(P.pos, 10, 0.4, 1.1); squash(P, 0.13); }
       break;
     }
     case 'land': { // knees soak up the landing
@@ -3595,7 +3921,7 @@ function updatePlayer(dt) {
         tp.lSh[0] += s * 0.2 * a * dir; tp.lEl[0] -= Math.max(0, -s * dir) * 0.2 * a; tp.rSh[0] -= s * 0.06 * a; tp.rHa[0] += c * 0.06 * a;
       }
     }
-    const sg = Math.sign(s); if (sg !== P.lastSg) { P.lastSg = sg; SFX.step(false); if (spd > 5) dust(P.pos, 1, 0.2, 0.5); }
+    const sg = Math.sign(s); if (sg !== P.lastSg) { P.lastSg = sg; SFX.step(false); if (spd > 5) dust(P.pos, 2, 0.2, 0.6); if (hero.j.lAn) { const e = lowFoot(hero.j.lAn, hero.j.rAn).matrixWorld.elements; Marks.boot(e[12] + fwdV.x * 0.05, e[14] + fwdV.z * 0.05, P.yaw); } }
   }
   // lean into acceleration and braking, and bank into turns
   if (P.state === 'idle' || P.state === 'block') tp.spine[0] += clamp(((desired.x - P.vel.x) * fwdV.x + (desired.z - P.vel.z) * fwdV.z) * 0.022, -0.1, 0.14);
@@ -3655,6 +3981,8 @@ function updatePlayer(dt) {
   if (P.state !== 'jump' && P.jy > 0) { P.vy -= 14 * dt; P.jy = Math.max(0, P.jy + P.vy * dt); if (P.jy === 0) P.vy = 0; }
   if (!isDown()) { hero.root.position.y = groundH(P.pos.x, P.pos.z) + P.jy; hero.root.rotation.x = 0; hero.root.rotation.z = 0; }
   hero.root.rotation.y = P.yaw + P.visYaw;
+  springSquash(P, dt); hero.root.scale.set(1 + P.sq * 0.5, 1 - P.sq, 1 + P.sq * 0.5);
+  updateCloth(dt);
   plantFeet(dt);
   hero.root.updateMatrixWorld(true);
   if (P.state === 'attack') {
@@ -3739,6 +4067,7 @@ function resetGame() {
   P.pos.set(0, 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI;
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
+  Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
   startRound(1);
 }
 function toRoman(n) { const r = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]; let s = ''; for (const [v, c] of r) while (n >= v) { s += c; n -= v; } return s; }
@@ -4138,19 +4467,25 @@ function updatePops(dt) {
     if (o.t > 1) { o.el.remove(); pops.splice(i, 1); }
   }
 }
-const camLook = new V3(0, 1.5, 0);
+const camLook = new V3(0, 1.5, 0), camPos = new V3(0, 4, 14);
+// The camera's own reaction to a blow: a short shove along it and a snap of the lens, both on a spring in real time, so
+// they play through hit stop. Kept apart from `camPos`, which follows the hero, so they never drag the view off him.
+const punch = { off: new V3(), vel: new V3(), fov: 0, lens: 0 };
+function cameraPunch(dir, power) {
+  const k = settings.shake ?? 1; punch.vel.addScaledVector(dir, 1.7 * power * k); punch.vel.clampLength(0, 4); punch.fov = Math.max(punch.fov, 2.4 * power * k);
+}
 function updateCamera(dt) {
   if (game.state === 'title') {
     const a = time * 0.08;
     camera.position.set(Math.sin(a) * 15, 8.5, Math.cos(a) * 15);
-    camera.lookAt(0, 3.5, 0);
+    camera.lookAt(0, 3.5, 0); camPos.copy(camera.position);
     return;
   }
   const target = currentTarget();
   // hold R to look back over your shoulder (medieval-sim's look-back); the view snaps round and snaps back
   const back = !!keys.KeyR && !target && !isDown(), wantYaw = P.yaw + (back ? Math.PI : 0), snap = back !== lookBack;
   lookBack = back;
-  camYaw = snap ? wantYaw : dampAng(camYaw, wantYaw, target ? 7 : 5, dt);
+  camYaw = snap ? wantYaw : dampAng(camYaw, wantYaw, target ? 8.5 : 6.5, dt);
   const hor = camDist * Math.cos(camPitch), h = 1.55 + camDist * Math.sin(camPitch) + P.jy * 0.5; // the camera rises a little with a jump
   // locked on, the camera eases over the hero's right shoulder, so the beast shows beside him instead of behind him
   camSide += ((target ? 1.35 : 0) - camSide) * (1 - Math.exp(-3 * dt));
@@ -4173,11 +4508,20 @@ function updateCamera(dt) {
   if (target) look.lerp(new V3(target.pos.x, 1.2, target.pos.z), 0.22 * (1 - gazeUp / 1.38));
   if (target) look.y -= lost * 0.13;
   look.y += Math.tan(gazeUp) * (hor + 1.2);
-  if (snap) { camLook.copy(look); camera.position.copy(cp); }
-  camLook.lerp(look, 1 - Math.exp(-10 * dt));
-  camera.position.lerp(cp, 1 - Math.exp(-14 * dt));
-  // the Camera shake option scales it (0 turns it off; the pad's rumble is separate and stays)
-  if (shake > 0) { camera.position.add(tmpV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(shake * 0.12 * (settings.shake ?? 1))); shake = Math.max(0, shake - dt * 2.2); }
+  if (snap) { camLook.copy(look); camPos.copy(cp); }
+  camLook.lerp(look, 1 - Math.exp(-12 * dt));
+  camPos.lerp(cp, 1 - Math.exp(-17 * dt)); // damped, but quick: the view keeps up with a step back or a charge
+  camera.position.copy(camPos);
+  for (let left = dt; left > 0; left -= 0.012) { const h = Math.min(left, 0.012); punch.vel.addScaledVector(punch.off, -260 * h).multiplyScalar(Math.exp(-20 * h)); punch.off.addScaledVector(punch.vel, h); }
+  camera.position.add(punch.off); punch.fov *= Math.exp(-9 * dt);
+  if (Math.abs(punch.fov - punch.lens) > 0.01) { punch.lens = punch.fov > 0.02 ? punch.fov : 0; fitFov(); camera.fov -= punch.lens; camera.updateProjectionMatrix(); }
+  // the Camera shake option scales it (0 turns it off; the pad's rumble is separate and stays). Smooth and quick rather
+  // than a new random place every frame, which looked like a stutter on fast screens
+  if (shake > 0) {
+    const k = shake * 0.1 * (settings.shake ?? 1), q = realT;
+    camera.position.add(tmpV.set(Math.sin(q * 61) + 0.5 * Math.sin(q * 97 + 1), Math.sin(q * 71 + 2) + 0.5 * Math.sin(q * 109), Math.sin(q * 53 + 4) + 0.5 * Math.sin(q * 89 + 3)).multiplyScalar(k)); shake = Math.max(0, shake - dt * 2.2);
+  }
+  camera.position.y = Math.max(camera.position.y, groundH(camera.position.x, camera.position.z) + 0.3);
   camera.lookAt(camLook);
   if (window.__dbgCam) { camera.position.copy(window.__dbgCam.pos); camera.lookAt(window.__dbgCam.target); } // debug: a fixed view
 }
@@ -4553,7 +4897,7 @@ function loop(now) {
 // one step of the world, without drawing (rdt: real seconds; dt: game seconds, slowed by hit-stop and slow motion)
 function tick(rdt) {
   gamepad.poll(rdt);
-  let dt = rdt;
+  let dt = rdt; realT += rdt;
   if (hitStop > 0) { hitStop -= rdt; dt *= 0.06; }
   else if (slowMo > 0) { slowMo -= rdt; dt *= 0.35; }
   time += dt;
@@ -4586,14 +4930,14 @@ function tick(rdt) {
   updateBanners();
   const fighting = game.state === 'play' && beasts.some(e => !e.dead && e.state !== 'wait');
   Music.setTheme(fighting ? 'fight' : Daylight.st.night > 0.5 ? 'night' : 'day');
-  fxAdd.update(dt); fxNorm.update(dt); trail.update(dt);
+  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt);
   updateCamera(rdt);
   sky.position.copy(camera.position);
   updateHUD(rdt); updatePops(rdt); updateMsg(rdt);
 }
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { Beast, SFX, setShake: v => { shake = v; },
+window.__game = { Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
   P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
