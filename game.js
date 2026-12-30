@@ -2587,6 +2587,9 @@ function blend(a, b, t) {
 }
 const POSE = {
   relaxed: pose({ hy: -0.045, lSh: [0.05, 0, 0.19], rSh: [0.05, 0, -0.19], lEl: [-0.15, 0, 0], rEl: [-0.15, 0, 0] }),
+  // standing with the sword sheathed: weight on the left leg, the right knee loose and its foot turned out, the left hand on
+  // the hilt (its reach was fitted to the model, like the draw's: the fist closes on the grip)
+  atEase: pose({ hipR: [0, 0.12, 0.075], spine: [0.02, -0.1, -0.12], neck: [0.03, 0.1, 0.06], lSh: [0.47, -0.19, 0.1], lEl: [-1.41, 0, 0], rSh: [0.06, 0, -0.13], rEl: [-0.32, 0, 0], rHa: [-0.05, 0, 0], lHip: [0.02, 0.1, -0.05], rHip: [-0.22, -0.3, -0.19], rKn: [0.36, 0, 0], hy: -0.045 }),
   stance: pose({ spine: [0.1, 0.22, 0], neck: [0, -0.2, 0], rSh: [-0.55, 0, -0.25], rEl: [-1.0, 0, 0], rHa: [0.45, 0, 0], lSh: [-0.35, 0, 0.28], lEl: [-0.9, 0, 0], lHip: [-0.42, 0, 0.06], lKn: [0.55, 0, 0], rHip: [0.36, 0, -0.08], rKn: [0.12, 0, 0], hy: -0.083 }),
 // the right hand on the hilt at his left hip (chest turned and leaning over it, the left arm out of the way), then the
   // blade coming clear. The reach was fitted to the model: in it the fist closes 2 cm from the hilt.
@@ -3032,6 +3035,15 @@ function buildHeroGLB(tpl, tex = {}) {
 scene.add(hero.root);
 hero.root.userData.occluder = true; // throws light shafts
 const HJMAP = { spine: 'spine', neck: 'neck', lSh: 'lSh', lEl: 'lEl', rSh: 'rSh', rEl: 'rEl', rHa: 'rHa', lHip: 'lHip', lKn: 'lKn', rHip: 'rHip', rKn: 'rKn', hipR: 'hips' };
+// at ease he is never quite still: he glances about and shifts his weight, slowly and never in step with himself
+function atEase(t) {
+  const p = blend(POSE.atEase, POSE.atEase, 0), sway = Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.31 + 1) * 0.4, glance = Math.sin(t * 0.37) * Math.sin(t * 0.23 + 2);
+  p.neck[1] += glance * 0.32; p.neck[0] += Math.sin(t * 0.41 + 1) * 0.04; p.spine[1] += glance * 0.03;
+  p.hipR[2] += sway * 0.018; p.lHip[2] -= sway * 0.018; p.rHip[2] -= sway * 0.018; p.spine[2] -= sway * 0.024;
+  p.rSh[0] += Math.sin(t * 0.7) * 0.03; p.rEl[0] += Math.sin(t * 0.7 + 0.6) * 0.05;
+  return p;
+}
+const breathe = (p, t) => { const br = Math.sin(t * 1.9); p.spine[0] += br * 0.022; p.neck[0] -= br * 0.014; p.lSh[2] += br * 0.018; p.rSh[2] -= br * 0.018; p.hy += br * 0.004; return p; };
 function applyHero(p, k, dt) {
   for (const key of PJ) {
     const o = hero.j[HJMAP[key]], v = p[key];
@@ -3896,7 +3908,9 @@ function updatePlayer(dt) {
   // ---- locomotion, layered on top of the upper-body pose
   P.vel.x = damp(P.vel.x, desired.x, velK, dt); P.vel.z = damp(P.vel.z, desired.z, velK, dt);
   const spd = Math.hypot(P.vel.x, P.vel.z);
-  tp = blend(tp, tp, 0);
+  // standing about with the sword away, he eases into a looser stance, and out of it the moment he moves or draws
+  P.ease = damp(P.ease || 0, tp === POSE.relaxed && P.state === 'idle' && desired.lengthSq() < 0.01 && spd < 0.3 ? 1 : 0, 5, dt);
+  tp = P.ease > 0.01 ? blend(tp, atEase(time), P.ease) : blend(tp, tp, 0);
   P.gaitW = damp(P.gaitW, moving && spd > 0.3 ? 1 : 0, 9, dt); // the cycle eases in and out instead of snapping on
   const gw = P.gaitW;
   if (gw > 0.02) {
@@ -3931,8 +3945,7 @@ function updatePlayer(dt) {
   P.bank = damp(P.bank, clamp(angWrap(P.yaw - P.prevYaw) / Math.max(dt, 1e-3) * 0.045, -0.14, 0.14), 6, dt); P.prevYaw = P.yaw;
   tp.spine[2] -= P.bank; tp.neck[2] += P.bank * 0.5;
   // ---- always alive: breathing lifts the chest and shoulders
-  const br = Math.sin(time * 1.9);
-  tp.spine[0] += br * 0.022; tp.neck[0] -= br * 0.014; tp.lSh[2] += br * 0.018; tp.rSh[2] -= br * 0.018; tp.hy += br * 0.004;
+  breathe(tp, time);
   // ---- standing still: weight drifts from foot to foot, the head looks about, and on guard the blade never quite rests
   const iw = (1 - gw) * (P.state === 'idle' ? 1 : P.state === 'block' ? 0.4 : 0);
   if (iw > 0.02) {
@@ -4051,19 +4064,24 @@ function onBeastDeath() {
 }
 // the furthest round ever reached, kept in this browser: the game-over card shows it, and marks a new one
 let bestRound = 0; try { bestRound = +localStorage.getItem('arena-best') || 0; } catch (e) { /* storage unavailable */ }
-if (bestRound > 0 && $('titleBest')) $('titleBest').textContent = 'YOUR BEST · ROUND ' + toRoman(bestRound); // on the title card
+const showBest = () => { $('titleBest').textContent = bestRound > 0 ? 'Your best: round ' + toRoman(bestRound) : ''; }; // on the title screen
+showBest();
+const FALLEN_TIPS = ['Watch the eyes: they flare before every strike.', 'Parry the pecks, step back from the charge, then punish the recovery.', 'Wait for the blade to glint before you strike again.', 'Get behind a beast: a cut in the back always staggers it.'];
+let fallenN = 0;
 function onPlayerDeath() {
   game.state = 'dead'; game.deadT = 0; // (the thud comes when he hits the ground: fallBack)
   const prevBest = bestRound, newBest = game.round > prevBest;
   if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
-  const bestTag = newBest ? (prevBest ? ` · <span class="newbest">NEW BEST</span>` : '') : ` · BEST ${toRoman(prevBest)}`;
   setTimeout(() => {
-    showOverlay(`<div class="logo small"><img class="emblem" src="icon-512.png" alt=""></div><h1>YOU HAVE FALLEN</h1><div class="tag">REACHED ROUND ${toRoman(game.round)}${bestTag}</div>
-      <p>Watch the eyes: they flare before every strike. Parry the pecks, step back from the charge, then punish the recovery.</p>
-      <button id="startBtn">FIGHT AGAIN</button><div class="k-desk enter">or press Enter</div>`);
+    $('fallenRound').textContent = 'You reached round ' + toRoman(game.round) + '.';
+    $('fallenBest').textContent = newBest ? (prevBest ? 'A new best!' : '') : 'Your best: round ' + toRoman(prevBest);
+    $('fallenBest').classList.toggle('newbest', newBest);
+    $('fallenTip').textContent = FALLEN_TIPS[fallenN++ % FALLEN_TIPS.length];
+    showBest(); showOverlay('fallen');
   }, 2200);
 }
-function resetGame() {
+// the hero back on his feet at his mark, and the last fight's traces gone
+function resetHero() {
   Object.assign(P, { hp: P.maxHp, st: P.maxSt, state: 'idle', t: 0, combo: 0, ghostHp: P.maxHp, iframes: 0, pain: 0, jy: 0, vy: 0,
     queued: null, pendingAtk: null, atkBuf: null, chainGrace: 0, comboT: 0, mercyT: 0 });
   hero.bladeMat.emissive.setRGB(0, 0, 0); trail.samples.length = 0; hitStop = slowMo = shake = 0; // a restart can cut a swing or a hit short
@@ -4071,14 +4089,26 @@ function resetGame() {
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
   Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
-  startRound(1);
+}
+function resetGame() { resetHero(); startRound(1); }
+// back to the title screen from a paused or lost fight
+function quitToTitle() {
+  if (paused) { paused = false; $('pause').classList.add('hidden'); Music.duck(false); last = performance.now(); }
+  resetHero();
+  for (const e of beasts) e.dispose();
+  beasts.length = 0; lockTarget = null;
+  P.drawn = false; setSwordInHand(false);
+  game.state = 'title'; game.round = game.victoryT = game.healLeft = 0; game.msgT = 1e-6; // the next step clears any message
+  pressed.clear();
+  showOverlay('title');
 }
 function toRoman(n) { const r = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]; let s = ''; for (const [v, c] of r) while (n >= v) { s += c; n -= v; } return s; }
 
-function showOverlay(html) {
-  $('panel').innerHTML = html; $('overlay').classList.remove('hidden');
+function showOverlay(id) { // 'title' or 'fallen'
+  for (const k of ['title', 'fallen']) $(k).classList.toggle('hidden', k !== id);
+  $('overlay').classList.toggle('dead', id === 'fallen');
+  $('overlay').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
-  $('startBtn').onclick = begin;
 }
 function begin() {
   initAudio();
@@ -4087,7 +4117,7 @@ function begin() {
   resetGame();
   lockPointer();
 }
-$('startBtn').onclick = begin;
+$('startBtn').onclick = $('againBtn').onclick = begin;
 
 // ============================================================ pause menu
 // res: 'auto' (adapts to the frame rate) or a fixed share of the full resolution. Phones start without light shafts.
@@ -4104,9 +4134,7 @@ function pauseGame() {
   if (paused || !canPause()) return;
   paused = true;
   for (const k in keys) keys[k] = false; mouseR = false; mouseL = false; touch.reset?.();
-  $('optMusic').value = Music.volume; $('optSound').value = settings.sound; $('optSens').value = settings.sens; $('optLock').checked = lockOn;
-  $('optBright').value = settings.bright; $('optShake').value = settings.shake ?? 1; $('optWeather').value = settings.weather; $('optShafts').checked = settings.shafts !== false;
-  $('optRes').value = String(settings.res); $('optPerf').checked = !!settings.perf; $('optControls').value = gothic() ? 'gothic' : 'classic';
+  $('pauseRound').textContent = 'Round ' + toRoman(game.round);
   $('pause').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   Music.duck(true);
@@ -4114,7 +4142,7 @@ function pauseGame() {
 function resumeGame() {
   if (!paused) return;
   paused = false; resumeGuard = performance.now();
-  $('pause').classList.add('hidden');
+  closeSheet(); $('pause').classList.add('hidden');
   Music.duck(false);
   last = performance.now();
   lockPointer();
@@ -4122,11 +4150,90 @@ function resumeGame() {
 // build stamp (version.js), shown on the loading, title and pause screens so you can tell which version is deployed
 { // shown in the player's own time zone
   const d = new Date(BUILD.date);
-  $('build').textContent = `BUILD ${BUILD.build} · ${isNaN(d) ? BUILD.date : d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+  $('build').textContent = `Build ${BUILD.build} · ${isNaN(d) ? BUILD.date : d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
 }
 $('resumeBtn').onclick = resumeGame;
-$('ctlBtn').onclick = () => $('pctl').classList.toggle('open');
 $('restartBtn').onclick = () => { resumeGame(); resetGame(); };
+for (const b of document.querySelectorAll('[data-quit]')) b.onclick = quitToTitle;
+// a choice that throws the fight away asks once more: the first press only changes the button's words, for 4 seconds
+for (const b of document.querySelectorAll('[data-sure]')) {
+  const go = b.onclick, label = b.textContent; let t = 0;
+  const calm = () => { clearTimeout(t); t = 0; b.textContent = label; b.classList.remove('sure'); };
+  b.onclick = () => { if (t) { calm(); go(); } else { b.textContent = b.dataset.sure; b.classList.add('sure'); t = setTimeout(calm, 4000); } };
+  b.addEventListener('blur', () => { if (t) calm(); });
+}
+// ---- the settings and controls sheet, opened over the title, pause and game-over screens
+const TABS = ['controls', 'game', 'sound', 'display'];
+let sheetFrom = null;
+const sheetOpen = () => !$('sheet').classList.contains('hidden');
+function showTab(id) {
+  for (const k of TABS) { const on = k === id, t = $('tab-' + k); $('pg-' + k).hidden = !on; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; }
+  document.querySelector('#sheet .pages').scrollTop = 0;
+}
+// a slider paints its own filled part and says its value
+function paintRange(e) {
+  e.style.setProperty('--v', (e.value - e.min) / (e.max - e.min) * 100 + '%');
+  e.nextElementSibling.textContent = Math.round(e.value * 100) + '%';
+}
+const RANGES = [...document.querySelectorAll('#sheet input[type=range]')];
+for (const e of RANGES) e.addEventListener('input', () => paintRange(e));
+function openSheet(id) {
+  $('optMusic').value = Music.volume; $('optSound').value = settings.sound; $('optSens').value = settings.sens; $('optLock').checked = lockOn;
+  $('optBright').value = settings.bright; $('optShake').value = settings.shake ?? 1; $('optWeather').value = settings.weather; $('optShafts').checked = settings.shafts !== false;
+  $('optRes').value = String(settings.res); $('optPerf').checked = !!settings.perf; $('optControls').value = gothic() ? 'gothic' : 'classic';
+  RANGES.forEach(paintRange);
+  sheetFrom = document.activeElement; showTab(id);
+  $('sheet').classList.remove('hidden');
+  for (const k of ['overlay', 'pause']) $(k).inert = true;
+  $('tab-' + id).focus({ preventScroll: true });
+}
+function closeSheet() {
+  if (!sheetOpen()) return;
+  $('sheet').classList.add('hidden');
+  for (const k of ['overlay', 'pause']) $(k).inert = false;
+  sheetFrom?.focus?.({ preventScroll: true }); sheetFrom = null;
+}
+for (const b of document.querySelectorAll('[data-sheet]')) b.onclick = () => openSheet(b.dataset.sheet);
+for (const k of TABS) $('tab-' + k).onclick = () => showTab(k);
+$('sheetClose').onclick = closeSheet;
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); }); // a tap beside it closes it
+// ---- menus without a mouse: arrows (or the d-pad / left stick) move between the choices, Enter (A) picks, Esc (B) goes back
+const openMenu = () => (sheetOpen() ? $('sheet') : paused ? $('pause') : !$('overlay').classList.contains('hidden') ? $('overlay') : null);
+const menuItems = m => [...m.querySelectorAll('button, input, select')].filter(e => e.tabIndex >= 0 && e.offsetParent !== null);
+const mainButton = m => [...m.querySelectorAll('.btn.main')].find(e => e.offsetParent !== null);
+function menuMove(dx, dy) {
+  const m = openMenu(), f = document.activeElement; if (!m) return;
+  if (!m.contains(f)) { (mainButton(m) || menuItems(m)[0])?.focus(); return; }
+  if (dx && f.getAttribute('role') === 'tab') { const k = TABS[(TABS.indexOf(f.dataset.tab) + dx + TABS.length) % TABS.length]; showTab(k); $('tab-' + k).focus(); return; }
+  if (dx && f.type === 'range') { dx > 0 ? f.stepUp() : f.stepDown(); f.dispatchEvent(new Event('input')); return; }
+  if (dx && f.tagName === 'SELECT') { const i = clamp(f.selectedIndex + dx, 0, f.options.length - 1); if (i !== f.selectedIndex) { f.selectedIndex = i; f.dispatchEvent(new Event('change')); } return; }
+  // the nearest choice in that direction, by where it stands on the screen
+  const c = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, [fx, fy] = c(f);
+  let best = null, bd = 1e9;
+  for (const e of menuItems(m)) {
+    if (e === f) continue;
+    const [x, y] = c(e), along = (x - fx) * dx + (y - fy) * dy, off = Math.abs((x - fx) * dy) + Math.abs((y - fy) * dx);
+    if (along < 8 || (dx && off > 20)) continue;
+    const d = along + off * 0.2; if (d < bd) { bd = d; best = e; }
+  }
+  if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); }
+  else if (dy && m === $('sheet')) document.querySelector('#sheet .pages').scrollTop += dy * 80; // the list of controls has nothing to land on
+}
+function menuPick() {
+  const m = openMenu(), f = document.activeElement; if (!m) return;
+  if (m.contains(f) && f !== m) f.tagName === 'SELECT' ? menuMove(1, 0) : f.click(); else mainButton(m)?.click();
+}
+function menuBack() { if (sheetOpen()) closeSheet(); else if (paused) resumeGame(); }
+function menuKey(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.code], f = document.activeElement;
+  if (d) { e.preventDefault(); menuMove(...d); }
+  else if (e.code === 'Escape') { if (!e.repeat) menuBack(); }
+  else if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) menuPick(); }
+  else if (e.code === 'KeyM' && !e.repeat && f?.tagName !== 'SELECT') toggleMute();
+  else if (e.code === 'KeyN' && !e.repeat && f?.tagName !== 'SELECT') Music.toggle();
+}
+const toggleMute = () => { if (master) master.gain.value = master.gain.value > 0 ? 0 : settings.sound; };
 $('optMusic').oninput = e => { Music.setVolume(+e.target.value); saveSettings(); };
 $('optSound').oninput = e => { settings.sound = +e.target.value; if (master) master.gain.value = settings.sound; saveSettings(); };
 $('optSens').oninput = e => { settings.sens = +e.target.value; saveSettings(); };
@@ -4140,7 +4247,7 @@ $('optRes').onchange = e => { settings.res = e.target.value === 'auto' ? 'auto' 
 $('optPerf').onchange = e => { settings.perf = e.target.checked; perfEl.style.display = settings.perf ? 'block' : 'none'; saveSettings(); };
 // losing pointer lock (the browser eats the first Esc press) or the window losing focus pauses the game
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement) pointerLockWorks = true;
+  if (document.pointerLockElement) { pointerLockWorks = true; if (openMenu()) { document.exitPointerLock(); return; } } // granted late, with a menu already up
   if (!document.pointerLockElement && performance.now() - resumeGuard > 300) pauseGame();
 });
 // a refused lock (e.g. right after Esc, or an embed without the permission): clicks go back to striking
@@ -4198,14 +4305,9 @@ function actionRelease() {}
 // Ctrl draws the sword, and browsers never let a page block Ctrl+W: ask before the tab closes mid-fight
 addEventListener('beforeunload', e => { if (game.state === 'play' || game.state === 'between') { e.preventDefault(); e.returnValue = ''; } });
 addEventListener('keydown', e => {
+  if (openMenu()) { menuKey(e); return; }
   if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.ctrlKey && game.state !== 'title' && !paused) e.preventDefault(); // Ctrl+S, Ctrl+D… (Ctrl+W can't be stopped)
-  // Enter presses the main button: ENTER THE ARENA, FIGHT AGAIN, or RESUME, unless a control in the menu has the focus
-  if (e.code === 'Enter' || e.code === 'NumpadEnter') {
-    if (e.repeat || document.activeElement?.closest?.('button, input, select')) return;
-    if (!$('overlay').classList.contains('hidden')) { e.preventDefault(); begin(); return; }
-    if (paused) { e.preventDefault(); resumeGame(); return; }
-  }
   if (!keys[e.code]) {
     pressed.add(e.code);
     if (e.code === 'KeyE' && !paused && gothic()) actionPress();
@@ -4215,11 +4317,10 @@ addEventListener('keydown', e => {
     if (e.code === 'ControlLeft' || e.code === 'ControlRight') pressed.add('Draw');
   }
   keys[e.code] = true;
-  if (e.code === 'Escape') { if (paused) resumeGame(); else pauseGame(); return; }
-  if (paused) return;
+  if (e.code === 'Escape') { pauseGame(); return; }
   if (e.code === 'Tab') { lockOn = !lockOn; saveSettings(); }
   if (e.code === 'KeyH') { const on = getComputedStyle($('help')).display !== 'none'; document.body.classList.toggle('helpOn', !on); document.body.classList.toggle('helpOff', on); }
-  if (e.code === 'KeyM' && master) master.gain.value = master.gain.value > 0 ? 0 : settings.sound;
+  if (e.code === 'KeyM') toggleMute();
   if (e.code === 'KeyN') Music.toggle();
 });
 addEventListener('keyup', e => {
@@ -4228,8 +4329,8 @@ addEventListener('keyup', e => {
 });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseR = false; mouseL = false; });
 addEventListener('mousedown', e => {
-  if (game.state === 'title' || paused) return;
-  if (!document.pointerLockElement && e.target.closest?.('button, input, select, a, label, .panel, #touch .tb')) return; // menu and touch buttons
+  if (game.state === 'title' || openMenu()) return;
+  if (!document.pointerLockElement && e.target.closest?.('button, input, select, a, label, #touch .tb')) return; // menu and touch buttons
   if (document.pointerLockElement !== renderer.domElement) {
     lockPointer();
     // The click that takes the mouse back (after Esc, alt-tab, a click outside the game) only does that: it used to
@@ -4269,7 +4370,7 @@ addEventListener('wheel', e => { camDist = clamp(camDist + Math.sign(e.deltaY) *
 // Left stick moves (click it to run until you let go), right stick looks; locked on, a flick of it switches beast, like
 // a mouse flick. X / RB / RT strike (with the left stick pushed sideways: a side cut), LB / LT held parry, A / B jump
 // (locked on: step back) and get up, Y draws or sheathes, R3 or View/Select toggles lock-on, the d-pad's left / right
-// switch beast and up / down zoom the camera, Start / Menu pauses. On the title and game-over screens A starts; in the pause menu B or Start resumes.
+// switch beast and up / down zoom the camera, Start / Menu pauses. In the menus the d-pad or left stick moves, A picks, B goes back, LB / RB change tab.
 // Hits and parries rumble the pad where the browser can.
 const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: false, sprint: false, buzz: 0 };
 (function gamepadInput() {
@@ -4283,7 +4384,7 @@ const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: fa
   const kbm = () => { if (gamepad.active) { gamepad.active = false; document.body.classList.remove('pad'); } };
   addEventListener('keydown', kbm); addEventListener('mousedown', kbm);
   addEventListener('gamepaddisconnected', () => { stop(); kbm(); });
-  const visible = id => { const e = $(id); return !!e && e.offsetParent !== null; };
+  let navDir = '0,0', navT = 0;
   gamepad.poll = rdt => {
     let gp = null;
     try { for (const p of navigator.getGamepads?.() || []) if (p && p.connected) { if (p.mapping === 'standard') { gp = p; break; } gp = gp || p; } } catch (e) { /* not allowed here */ }
@@ -4294,15 +4395,17 @@ const gamepad = { active: false, stick: { x: 0, y: 0, active: false }, parry: fa
     const any = gp.buttons.some((b, i) => held(i)) || lx || ly || rx || ry;
     if (any && !gamepad.active) { gamepad.active = true; document.body.classList.add('pad'); }
     try {
-      if (paused) {
+      if (openMenu()) {
         stop();
-        if (hit(BT.START) || hit(BT.B)) resumeGame();
-        return;
-      }
-      // title and game-over screens: A (or Start) presses the main button
-      if (game.state === 'title' || visible('startBtn')) {
-        stop();
-        if ((hit(BT.A) || hit(BT.START)) && visible('startBtn')) $('startBtn').click();
+        // d-pad or stick, one step per push, then repeating while it is held
+        const dy = held(BT.DOWN) || ly > 0.6 ? 1 : held(BT.UP) || ly < -0.6 ? -1 : 0, dx = dy ? 0 : held(BT.RIGHT) || lx > 0.6 ? 1 : held(BT.LEFT) || lx < -0.6 ? -1 : 0;
+        const dir = dx + ',' + dy;
+        if (dir !== navDir) { navDir = dir; navT = 0.4; if (dx || dy) menuMove(dx, dy); }
+        else if ((dx || dy) && (navT -= rdt) <= 0) { navT = 0.12; menuMove(dx, dy); }
+        if (hit(BT.A)) menuPick();
+        else if (hit(BT.B)) menuBack();
+        else if (hit(BT.START)) { if (paused) resumeGame(); else if (!sheetOpen()) mainButton(openMenu())?.click(); }
+        else if (sheetOpen() && (hit(BT.LB) || hit(BT.RB))) { const i = TABS.findIndex(k => !$('pg-' + k).hidden); const k = TABS[(i + (hit(BT.RB) ? 1 : 3)) % 4]; showTab(k); $('tab-' + k).focus(); }
         return;
       }
       if (hit(BT.START)) { stop(); pauseGame(); return; }
@@ -4477,11 +4580,17 @@ const punch = { off: new V3(), vel: new V3(), fov: 0, lens: 0 };
 function cameraPunch(dir, power) {
   const k = settings.shake ?? 1; punch.vel.addScaledVector(dir, 1.7 * power * k); punch.vel.clampLength(0, 4); punch.fov = Math.max(punch.fov, 2.4 * power * k);
 }
+let titleT = 0;
+const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 function updateCamera(dt) {
   if (game.state === 'title') {
-    const a = time * 0.08;
-    camera.position.set(Math.sin(a) * 15, 8.5, Math.cos(a) * 15);
-    camera.lookAt(0, 3.5, 0); camPos.copy(camera.position);
+    // in front of the hero, drifting slowly from side to side, with him clear of the menu: to its right on a wide screen,
+    // above the buttons on a tall one
+    const a = CALM ? 0.3 : 0.3 + Math.sin(time * 0.12) * 0.35, wide = camera.aspect >= 1, r = wide ? 3.6 : 3.4;
+    camera.position.set(hero.root.position.x + Math.sin(a) * r, 1.35, hero.root.position.z - Math.cos(a) * r);
+    camera.lookAt(hero.root.position.x, wide ? 1.25 : 1.3, hero.root.position.z);
+    if (wide) camera.rotateY(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect * 0.42)); // him at 42 % of the way from the centre to the right edge
+    camPos.copy(camera.position);
     return;
   }
   const target = currentTarget();
@@ -4890,7 +4999,7 @@ function loop(now) {
   // `now` is when the frame began, which after a long load can lie before the `last` set at the end of it. Time must not
   // run backwards then: every eased motion would run away from its target, and the hero's arms fold through his body.
   const rdt = clamp((now - last) / 1000, 0, 0.05); last = now;
-  if (paused) { gamepad.poll(rdt); Weather.silence(); drawFrame(); pressed.clear(); return; }
+  if (paused) { gamepad.poll(rdt); Weather.silence(); if (!window.__noRender) drawFrame(); pressed.clear(); return; }
   tick(rdt);
   adaptResolution((now - prevNow) / 1000); prevNow = now;
   if (!window.__noRender) { GPUT?.begin(); drawFrame(); GPUT?.end(); } // debug: __noRender = true keeps the page responsive in software-rendered tests
@@ -4919,8 +5028,8 @@ function tick(rdt) {
       if (game.betweenT <= 0) { if (P.state !== 'dead') P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; startRound(game.round + 1); }
     }
   } else {
-    applyHero(POSE.relaxed, 6, dt);
-    hero.root.position.set(0, 0, 7); hero.root.rotation.y = Math.PI;
+    applyHero(breathe(atEase(CALM ? 0 : time), CALM ? 0 : time), titleT > 0 ? 6 : 1e4, dt); titleT += dt; // the first frame takes the pose at once
+    hero.root.position.set(0, groundH(0, 7), 7); hero.root.rotation.y = Math.PI; plantFeet(dt);
   }
   if ((daylightT -= rdt) <= 0) { daylightT = 2; Daylight.update(); } // the clock moves slowly: a few updates a minute is plenty
   Ambience.update(rdt);
@@ -4954,15 +5063,20 @@ SFX.crackle = () => nz({ dur: 0.03, type: 'highpass', f0: 2200, f1: 3200, gain: 
 // ============================================================ loading: build + warm up every shader before play
 // Physical materials (clearcoat/sheen) are slow to compile on Windows/ANGLE; doing it here instead of
 // on the first frame a beast appears avoids a multi-second freeze when entering the arena.
+// the bar only ever moves forward
+let loadPct = 0;
+const loadTo = p => { if (p > loadPct) { loadPct = p; $('loadFill').style.transform = `scaleX(${p / 100})`; $('loadBar').setAttribute('aria-valuenow', Math.round(p)); } };
 async function preload() {
   const step = async (label, pct, fn) => {
-    $('loadStep').textContent = label; $('loadFill').style.width = pct + '%';
+    $('loadStep').textContent = label; loadTo(pct);
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
     await fn();
   };
   let warm;
-  await step('RAISING THE TOWN…', 15, () => { buildTown(); Math.random = realRandom; }); // the world is built: back to real randomness
-  await step('CARVING THE THORNBEAK…', 25, async () => {
+  await step('Raising the town', 15, () => { buildTown(); Math.random = realRandom; }); // the world is built: back to real randomness
+  await step('Waking the Thornbeak', 25, async () => {
+    // the models and textures are most of the wait on a phone: each one that arrives moves the bar (25 to 60 %)
+    THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 14));
     try {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
       scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, tex)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
@@ -4970,30 +5084,31 @@ async function preload() {
     try { beastTemplate = await loadBeast(); for (const t of beastTemplate.maps) if (t) renderer.initTexture(t); } // no hitch when the next kind walks in
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
   });
-  await step('SUMMONING THE BEAST…', 35, () => {
+  await step('Opening the cage', 62, () => {
     warm = new Beast(1, 0, 0); warm.pos.set(0, 0, 0); warm.rig.root.position.set(0, 0, 0);
     setSwordInHand(true);
     popText(new V3(0, -50, 0), '', '');
   });
-  await step('TEMPERING STEEL…', 55, async () => {
+  await step('Sharpening the sword', 70, async () => {
     camera.position.set(0, 4, 10); camera.lookAt(0, 1.5, 0);
     Weather.warm(true); // the rain's material too, so the first shower doesn't stall on a shader compile
     if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera);
     Weather.warm(false);
   });
-  await step('LIGHTING THE TORCHES…', 80, () => {
+  await step('Lighting the torches', 88, () => {
     trail.push(new V3(0, 1, 0), new V3(0, 2, 0)); trail.update(0);
     renderer.render(scene, camera);
   });
-  await step('TUNING THE ORCHESTRA…', 95, () => {
+  await step('Calling the musicians', 96, () => {
     try { initAudio(); } catch (e) { console.warn(e); }
   });
   warm.dispose(); trail.samples.length = 0; setSwordInHand(false);
-  $('loadFill').style.width = '100%';
+  THREE.DefaultLoadingManager.onProgress = undefined;
+  loadTo(100); $('loadStep').textContent = 'Ready';
   $('loading').classList.add('hidden');
-  $('overlay').classList.remove('hidden');
+  showOverlay('title');
   last = performance.now();
   requestAnimationFrame(loop);
   if (new URLSearchParams(location.search).has('auto')) begin();
 }
-preload();
+preload().catch(e => { console.error(e); window.loadFailed?.('The game hit a problem while starting. Try again.'); });

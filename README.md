@@ -12,7 +12,7 @@ The leather and hammered steel of his sword and scabbard are tiling normal maps,
 
 The town around the arena mixes four kinds of house: timber-framed houses, tall gable-fronted townhouses, plank-walled houses with lean-to sheds, and stone cottages. Their roofs are clay tile, slate, wooden shingle or thatch, built course by course from individual tiles that stand proud of the course below, with uneven, sagging lines. Plaster, stone, wood and iron are darkened and weathered with soot streaks, damp, moss and rust. Two stretches of the arena palisade and its gate have been rebuilt in stone. Neighbouring houses never share a type, roof covering or plaster. The stone is a matched set of colour, normal and roughness maps: the mortar is sunken and dead matte, the blocks are dry and rough, without a shine at glancing angles. Slate and clay roofs get the same treatment from their tile textures, and the hero's steel carries a scratched, smudged roughness texture, so reflections break up across every surface. The arena floor is warm brown, packed earth with patches of gravel, a ring trodden round the middle, a path in from the gate, and soggy green patches where grass still clings on. It is churned with mud and old stains, has puddles in its hollows, and is littered with straw and spent arrows, some stuck in the sand and the palisade.
 
-The time of day follows your own clock: the sun rises at six and crosses the sky, the evening burns orange, and at night the arena is lit by the moon and the torches under a sky full of stars. The weather changes as you fight. Dry spells and showers take turns: clouds build into a grey lid, the sun is buried, the haze closes in and the light goes flat. Then rain slants across the stockade and splashes in the sand, the ground, stone and timber darken and turn slick, and the barrier strikes more often. Afterwards everything dries out slowly. The pause menu can also hold it dry or keep it raining.
+The time of day follows your own clock: the sun rises at six and crosses the sky, the evening burns orange, and at night the arena is lit by the moon and the torches under a sky full of stars. The weather changes as you fight. Dry spells and showers take turns: clouds build into a grey lid, the sun is buried, the haze closes in and the light goes flat. Then rain slants across the stockade and splashes in the sand, the ground, stone and timber darken and turn slick, and the barrier strikes more often. Afterwards everything dries out slowly. The settings can also hold it dry or keep it raining.
 
 Everything else is generated at runtime with [three.js](https://threejs.org): the other models are built from primitives, the textures are drawn on canvas, and the sounds are synthesized with the Web Audio API. The music is an original, slow and dark piece in D minor with Phrygian colour (62 BPM), written as MIDI note data and played with sampled General MIDI instruments: string ensemble, choir, pizzicato, harp, tubular bells, nylon guitar (standing in for a lute), French horn, trumpet, recorder, timpani, taiko war drums and toms. The samples come from the FluidR3_GM SoundFont (CC-BY 3.0) via [midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts). There are three themes: day, night and a driving combat theme in the spirit of Gothic's battle music. At night crickets chirp around the arena. Apart from the music samples and the textures of the hero and the Thornbeak, there are no external art or audio assets.
 
@@ -25,12 +25,12 @@ Everything else is generated at runtime with [three.js](https://threejs.org): th
 - **The bar at the top** shows the beast you're locked on to; without a lock, the one you cut last, or else the nearest. In a pack it also says how many are left.
 - **From behind:** a cut into a beast's back bites deeper, always staggers it, and even stops a charge.
 - **Knock-down:** a charge that hits you clean, without a parry, throws you flat on your back. Press Space (or attack, or W) to get up. You can't be hurt while you're down or getting up.
-- **Weight:** every blow freezes the action for a beat, longer the harder it lands. The beast squashes, flashes and springs back, streaks and a flash burst from the wound, and the camera takes a knock along the blow (*Camera shake* in the pause menu scales that, down to none). Boots, claws and bodies leave prints and scuffs in the dirt.
+- **Weight:** every blow freezes the action for a beat, longer the harder it lands. The beast squashes, flashes and springs back, streaks and a flash burst from the wound, and the camera takes a knock along the blow (*Camera shake* in the settings scales that, down to none). Boots, claws and bodies leave prints and scuffs in the dirt.
 - **Reading the beast:** its eyes flare before every strike. It circles, pecks (sometimes twice), crouches and screeches before a charging lunge, and leaps back to break long combos. In a pack they take turns: at most two press you at once while the rest circle. Later beasts learn to read your wind-up and spring aside, often pecking straight back in, so pick your moments.
 - **Rounds:** odd rounds bring a pack of plain Thornbeaks, one more each time (one, two, three, then four); even rounds bring a single harder bird alone: an Ashen Thornbeak in round two, a Bloodcrest Thornbeak from round four, each stronger than the last. Each kind has its own size: the plain Thornbeak is chest-high to the hero, the lean, long-legged Ashen one about shoulder-high, and the heavy-set Bloodcrest stands a head taller than him; no two birds in a pack are quite the same size.
 
 ## Controls
-There are two desktop schemes; switch between them in the pause menu (Esc → Controls). Each keeps its own lock-on choice.
+There are two desktop schemes; switch between them under Controls, on the title screen or in the pause menu. Each keeps its own lock-on choice.
 
 **Classic** (the default) is the game's original scheme: click to strike, hold right mouse to parry, and lock-on comes on by itself whenever the sword is drawn (Tab turns it off).
 
@@ -45,7 +45,7 @@ There are two desktop schemes; switch between them in the pause menu (Esc → Co
 | RMB / K (hold) | parry |
 | Space | jump; step back when locked on; get up when knocked down; held with A / D: strafe |
 | Tab | lock-on (on by itself while the sword is out) |
-| Enter | on the title, game-over and pause screens: start, fight again, resume |
+| Arrows, Enter, Esc | in the menus: move, pick, go back (Enter alone starts, fights again or resumes) |
 | Mouse flick | switch the locked-on beast |
 
 **Gothic** uses the action key, as in medieval-sim: hold left mouse or E to draw the sword and lock onto the nearest beast; clicking it never strikes. While you hold it the movement keys fight instead of walking: W strikes and, pressed again as the blade glints, runs the combo (chop, cross-cuts, turn-around, weave, heavy); A and D cut to the left and right at any point in it; S guards. A strike pressed while the sword is still coming out follows the draw.
@@ -71,12 +71,12 @@ In both:
 | Key | Action |
 |---|---|
 | R (hold) | look back |
-| H | show / hide the controls tip (also in the pause menu) |
+| H | show / hide the controls tip |
 | N | music on/off |
 | M | mute all |
-| Esc | pause menu (controls, volume, look sensitivity, brightness, weather, lock-on, restart) |
+| Esc | pause menu (controls, settings, restart, main menu) |
 
-**With a gamepad** (Xbox, PlayStation, Switch Pro and most others; just press a button): the left stick moves (click it to run), the right stick looks, and locked on, a push of it to the side switches beast (so does the d-pad). X, RB or RT strikes (with the left stick to the side: a side cut), hold LB or LT to parry, A or B jumps or steps back, Y draws or sheathes the sword, R3 or View toggles lock-on, d-pad up / down zooms the camera, and Start pauses. On the title and game-over screens A starts; in the pause menu B resumes. Hits and parries rumble the pad.
+**With a gamepad** (Xbox, PlayStation, Switch Pro and most others; just press a button): the left stick moves (click it to run), the right stick looks, and locked on, a push of it to the side switches beast (so does the d-pad). X, RB or RT strikes (with the left stick to the side: a side cut), hold LB or LT to parry, A or B jumps or steps back, Y draws or sheathes the sword, R3 or View toggles lock-on, d-pad up / down zooms the camera, and Start pauses. In the menus the d-pad or left stick moves, A picks, B goes back and LB / RB change tab. Hits and parries rumble the pad.
 
 **On a phone held upright**, the controls are simplified for thumbs: a joystick in the lower-left corner moves you, and the rest of the screen is for fighting. Tap to strike (tap again as the blade glints to chain), touch and hold to guard, swipe left or right for a side cut, and swipe down to step back or get up. The sword draws itself, lock-on is always on, and ⇄ switches beast.
 
