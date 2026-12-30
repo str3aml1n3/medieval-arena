@@ -651,7 +651,8 @@ const logMat = surfMat(woodTex, 0.95, 2.5, 0, { color: new THREE.Color(1.45, 1.3
 // splashed and trodden against it), the surface turns matte there, and the normals bend toward the ground's normal, so
 // the base of the wall takes the light like the floor does and the lighting break between them disappears. Real-time,
 // so it works with the moving sun and costs a couple of texture reads.
-function groundBlend(mat, base = 0.12, height = 0.85) {
+// `matte` takes the glancing-angle shine (the Fresnel reflection) off a surface that should look dry and rough: old stone.
+function groundBlend(mat, base = 0.12, height = 0.85, matte = false) {
   mat.onBeforeCompile = sh => {
     sh.uniforms.uGbNoise = { value: noiseTex };
     sh.vertexShader = 'varying vec3 vGbPos;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
@@ -666,11 +667,12 @@ function groundBlend(mat, base = 0.12, height = 0.85) {
         float gb = 1.0 - smoothstep(0.0, 1.0, (vGbPos.y - ${base.toFixed(2)}) / ${height.toFixed(2)} + (gbJ - 0.5) * 0.7);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.075, 0.06, 0.045) * (0.75 + 0.5 * gbJ), gb * 0.85); // dark, wet mud`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 1.0, gb);`)
+        roughnessFactor = mix(${matte ? 'max(roughnessFactor, 0.8)' : 'roughnessFactor'}, 1.0, gb);`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>${matte ? '\n        material.specularColor *= 0.35; material.specularF90 = 0.08;' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), gb * 0.22));`);
   };
-  mat.customProgramCacheKey = () => 'gb' + base + height;
+  mat.customProgramCacheKey = () => 'gb' + base + height + matte;
   return mat;
 }
 groundBlend(logMat);
@@ -781,7 +783,7 @@ const stoneMaps = (() => {
 // barely visible after the reflection pass; dimmer reflections stand in for the lower specular intensity)
 const stoneM = std(0xffffff, 1, 0, { ...stoneMaps, color: new THREE.Color(1.5, 1.42, 1.32), normalScale: new THREE.Vector2(1.3, 1.3), envMapIntensity: 0.32 });
 stoneM.userData.world = 3.5;
-groundBlend(stoneM, 0.1, 0.7);
+groundBlend(stoneM, 0.1, 0.7, true);
 
 // worn steel: brushed grain, fine bright scratches, dull smudges and pits — a roughness texture so reflections
 // on the hero's armour break up across the surface instead of sliding over it like a mirror
@@ -2025,7 +2027,8 @@ const Weather = (() => {
     for (const [m, r, c] of wetMats) { m.roughness = r * (1 - 0.3 * w); m.color.copy(c).multiplyScalar(1 - 0.22 * w); } // darker from its own colour (it used to reset the dark wood's tint to white)
     groundWet.value = w;
     // re-take the sky reflection when the clouds or the time of day have changed enough
-    if (Math.abs(c - bakedOC) > 0.2 || (c !== bakedOC && (c === 0 || c === 1)) || Math.abs(D.day - bakedDay) > 0.08 || Math.abs(D.dusk - bakedDusk) > 0.15) {
+    // (it takes a frame or two, so never in the middle of a charge)
+    if (!beasts.some(e => e.state === 'lungeWind' || e.state === 'lunge')) if (Math.abs(c - bakedOC) > 0.2 || (c !== bakedOC && (c === 0 || c === 1)) || Math.abs(D.day - bakedDay) > 0.08 || Math.abs(D.dusk - bakedDusk) > 0.15) {
       bakedOC = c; bakedDay = D.day; bakedDusk = D.dusk; rebakeEnv();
     }
     // rain streaks: each drop loops through a box that moves with the camera, slanted by the wind
@@ -3009,7 +3012,7 @@ function buildHeroGLB(tpl, tex = {}) {
     brass: std(0x6b5230, 1.15, 0.8, { ...vc, roughnessMap: metalRough, envMapIntensity: 0.4 }),
     metal: std(0xb8c0c8, 0.6, 1.0, { ...vc, roughnessMap: metalRough, emissive: 0x000000, envMapIntensity: 0.75 }),
   };
-  rimHighlight(M.body, 0x9fc8ff).userData.rimC.value.multiplyScalar(1.7); clothMotion(M.body);
+  rimHighlight(M.body, 0x9fc8ff).userData.rimC.value.multiplyScalar(0.4); // just enough to lift him off the background clothMotion(M.body);
   const model = tpl.clone(true);
   model.traverse(o => { if (o.isMesh) { o.material = M[(o.material.name || '').toLowerCase()] || M.leather; o.castShadow = true; o.receiveShadow = true; } });
   const f = n => model.getObjectByName(n);
