@@ -22,6 +22,8 @@ any of this runs. `loadTo(pct)` moves the bar, and each model or texture that ar
 - A button with `data-sure` asks once more before it acts. `data-quit` goes back to the title (`quitToTitle`).
 - `openMenu()` is the menu on top, or null in a fight. While one is open the keyboard goes to `menuKey` and the gamepad to the same `menuMove` / `menuPick` / `menuBack`.
 - Behind the title the camera drifts in front of the hero (`updateCamera`), who stands clear of the menu. It holds still with *reduced motion* on.
+- With the sword away and nothing to do, on the title and in the arena, he stands in `POSE.atEase`: a hand on the hilt, glancing about and shifting his weight (`atEase(t)`). `P.ease` blends it in and out.
+- The buttons' worn metal is a `::before` plate, masked with the wear texture from `uiSkins()`.
 
 ## Frame (`loop` → `tick` → `drawFrame`)
 `tick(rdt)` advances the world by one step. `dt` is the game time: hit-stop (0.06 to 0.17 s, by the weight of the blow) slows it to 6 % and slow motion (the

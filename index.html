@@ -76,13 +76,22 @@
   .newbest { font-weight:700; color:#ffe6ae; }
   .acts { display:flex; flex-direction:column; gap:10px; width:min(320px, 100%); margin-top:32px; }
   .pair { display:contents; }
-  .btn { box-sizing:border-box; min-height:48px; padding:10px 20px; text-align:left; font-size:17px; font-weight:700; letter-spacing:.04em; line-height:1.2; cursor:pointer; border-radius:4px; touch-action:manipulation;
-    color:var(--ink); background:rgba(28,18,13,.72); border:1px solid rgba(226,189,114,.28); transition:background .15s, border-color .15s; }
-  .btn:hover { background:rgba(66,44,27,.85); border-color:rgba(226,189,114,.6); }
-  .btn.main { min-height:56px; font-size:19px; color:#1d1108; background:#e2bd72; border-color:#e2bd72; }
-  .btn.main:hover { background:#f0cf8a; border-color:#f0cf8a; }
-  .btn.sure { color:#fff; background:#8f2219; border-color:#c4483b; }
-  .btn:active { transform:translateY(1px); }
+  /* worn metal: hammered gold for the main choice, dark iron with a gold edge for the rest. The plate is a layer of its
+     own, because its wear mask (chips and pits, from uiSkins() in game.js) would also cut holes in the focus ring. */
+  .btn { box-sizing:border-box; position:relative; isolation:isolate; min-height:48px; padding:10px 20px; text-align:left; font-size:17px; font-weight:700; letter-spacing:.04em; line-height:1.2; cursor:pointer; border:0; border-radius:2px; touch-action:manipulation;
+    color:#f0d9a6; background:none; text-shadow:0 1px 2px #000; filter:drop-shadow(0 4px 8px rgba(0,0,0,.5)); }
+  .btn::before { content:''; position:absolute; inset:0; z-index:-1; border-radius:2px; transition:filter .15s;
+    background-image:var(--tex-grain), linear-gradient(#3a2618, #21150d 50%, #150d08); background-origin:border-box;
+    border:1px solid rgba(231,197,127,.6); border-top-color:rgba(248,224,170,.8); border-bottom-color:rgba(120,85,40,.75);
+    box-shadow:inset 0 1px 0 rgba(255,230,180,.2), inset 0 0 0 3px rgba(10,6,4,.55), inset 0 0 0 4px rgba(231,197,127,.2), inset 0 -4px 8px rgba(0,0,0,.45);
+    -webkit-mask-image:var(--tex-wear-soft); mask-image:var(--tex-wear-soft); -webkit-mask-size:256px; mask-size:256px; }
+  .btn:hover::before { filter:brightness(1.3); }
+  .btn.main { min-height:56px; font-size:19px; color:#1d1108; text-shadow:0 1px 0 rgba(255,236,190,.55); }
+  .btn.main::before { background-image:var(--tex-grain), linear-gradient(#f0cf8a, #cf9f54 45%, #8f6428); border-color:#f7dfa8; border-bottom-color:#5c3d16;
+    box-shadow:inset 0 1px 0 rgba(255,246,220,.75), inset 0 0 0 3px rgba(92,56,16,.28), inset 0 0 0 4px rgba(255,236,186,.35), inset 0 -4px 7px rgba(70,38,6,.5); }
+  .btn.main:hover::before { filter:brightness(1.1); }
+  .btn.sure { color:#fff; } .btn.sure::before { background-image:var(--tex-grain), linear-gradient(#b23a2c, #8a2118 50%, #591009); border-color:#e08a72; border-bottom-color:#3d0a05; }
+  .btn:active { transform:translateY(1px); } .btn:active::before { filter:brightness(.88); }
   .screen :focus-visible, #sheet :focus-visible { outline:2px solid #fff3d2; outline-offset:2px; }
   .quick { margin:24px 0 0; font-size:15px; color:rgba(241,232,214,.75); }
   .quick b { font-weight:700; color:var(--gold); }
@@ -159,7 +168,7 @@
     .quick { margin-top:14px; } .load { margin-top:20px; } #loadTip { margin-top:10px; }
     #sheet { padding:10px; } .sheetbar button { min-height:48px; } .row { min-height:50px; }
   }
-  @media (prefers-reduced-motion:reduce) { #loading, .btn, .lfill { transition:none; } }
+  @media (prefers-reduced-motion:reduce) { #loading, .btn::before, .lfill { transition:none; } }
   /* ---- touch controls (phones, tablets) */
   html,body { touch-action:none; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
   .screen { touch-action:pan-y; }

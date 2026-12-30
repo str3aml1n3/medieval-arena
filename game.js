@@ -2587,6 +2587,9 @@ function blend(a, b, t) {
 }
 const POSE = {
   relaxed: pose({ hy: -0.045, lSh: [0.05, 0, 0.19], rSh: [0.05, 0, -0.19], lEl: [-0.15, 0, 0], rEl: [-0.15, 0, 0] }),
+  // standing with the sword sheathed: weight on the left leg, the right knee loose and its foot turned out, the left hand on
+  // the hilt (its reach was fitted to the model, like the draw's: the fist closes on the grip)
+  atEase: pose({ hipR: [0, 0.12, 0.075], spine: [0.02, -0.1, -0.12], neck: [0.03, 0.1, 0.06], lSh: [0.47, -0.19, 0.1], lEl: [-1.41, 0, 0], rSh: [0.06, 0, -0.13], rEl: [-0.32, 0, 0], rHa: [-0.05, 0, 0], lHip: [0.02, 0.1, -0.05], rHip: [-0.22, -0.3, -0.19], rKn: [0.36, 0, 0], hy: -0.045 }),
   stance: pose({ spine: [0.1, 0.22, 0], neck: [0, -0.2, 0], rSh: [-0.55, 0, -0.25], rEl: [-1.0, 0, 0], rHa: [0.45, 0, 0], lSh: [-0.35, 0, 0.28], lEl: [-0.9, 0, 0], lHip: [-0.42, 0, 0.06], lKn: [0.55, 0, 0], rHip: [0.36, 0, -0.08], rKn: [0.12, 0, 0], hy: -0.083 }),
 // the right hand on the hilt at his left hip (chest turned and leaning over it, the left arm out of the way), then the
   // blade coming clear. The reach was fitted to the model: in it the fist closes 2 cm from the hilt.
@@ -3032,6 +3035,15 @@ function buildHeroGLB(tpl, tex = {}) {
 scene.add(hero.root);
 hero.root.userData.occluder = true; // throws light shafts
 const HJMAP = { spine: 'spine', neck: 'neck', lSh: 'lSh', lEl: 'lEl', rSh: 'rSh', rEl: 'rEl', rHa: 'rHa', lHip: 'lHip', lKn: 'lKn', rHip: 'rHip', rKn: 'rKn', hipR: 'hips' };
+// at ease he is never quite still: he glances about and shifts his weight, slowly and never in step with himself
+function atEase(t) {
+  const p = blend(POSE.atEase, POSE.atEase, 0), sway = Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.31 + 1) * 0.4, glance = Math.sin(t * 0.37) * Math.sin(t * 0.23 + 2);
+  p.neck[1] += glance * 0.32; p.neck[0] += Math.sin(t * 0.41 + 1) * 0.04; p.spine[1] += glance * 0.03;
+  p.hipR[2] += sway * 0.018; p.lHip[2] -= sway * 0.018; p.rHip[2] -= sway * 0.018; p.spine[2] -= sway * 0.024;
+  p.rSh[0] += Math.sin(t * 0.7) * 0.03; p.rEl[0] += Math.sin(t * 0.7 + 0.6) * 0.05;
+  return p;
+}
+const breathe = (p, t) => { const br = Math.sin(t * 1.9); p.spine[0] += br * 0.022; p.neck[0] -= br * 0.014; p.lSh[2] += br * 0.018; p.rSh[2] -= br * 0.018; p.hy += br * 0.004; return p; };
 function applyHero(p, k, dt) {
   for (const key of PJ) {
     const o = hero.j[HJMAP[key]], v = p[key];
@@ -3896,7 +3908,9 @@ function updatePlayer(dt) {
   // ---- locomotion, layered on top of the upper-body pose
   P.vel.x = damp(P.vel.x, desired.x, velK, dt); P.vel.z = damp(P.vel.z, desired.z, velK, dt);
   const spd = Math.hypot(P.vel.x, P.vel.z);
-  tp = blend(tp, tp, 0);
+  // standing about with the sword away, he eases into a looser stance, and out of it the moment he moves or draws
+  P.ease = damp(P.ease || 0, tp === POSE.relaxed && P.state === 'idle' && desired.lengthSq() < 0.01 && spd < 0.3 ? 1 : 0, 5, dt);
+  tp = P.ease > 0.01 ? blend(tp, atEase(time), P.ease) : blend(tp, tp, 0);
   P.gaitW = damp(P.gaitW, moving && spd > 0.3 ? 1 : 0, 9, dt); // the cycle eases in and out instead of snapping on
   const gw = P.gaitW;
   if (gw > 0.02) {
@@ -3931,8 +3945,7 @@ function updatePlayer(dt) {
   P.bank = damp(P.bank, clamp(angWrap(P.yaw - P.prevYaw) / Math.max(dt, 1e-3) * 0.045, -0.14, 0.14), 6, dt); P.prevYaw = P.yaw;
   tp.spine[2] -= P.bank; tp.neck[2] += P.bank * 0.5;
   // ---- always alive: breathing lifts the chest and shoulders
-  const br = Math.sin(time * 1.9);
-  tp.spine[0] += br * 0.022; tp.neck[0] -= br * 0.014; tp.lSh[2] += br * 0.018; tp.rSh[2] -= br * 0.018; tp.hy += br * 0.004;
+  breathe(tp, time);
   // ---- standing still: weight drifts from foot to foot, the head looks about, and on guard the blade never quite rests
   const iw = (1 - gw) * (P.state === 'idle' ? 1 : P.state === 'block' ? 0.4 : 0);
   if (iw > 0.02) {
@@ -4234,7 +4247,7 @@ $('optRes').onchange = e => { settings.res = e.target.value === 'auto' ? 'auto' 
 $('optPerf').onchange = e => { settings.perf = e.target.checked; perfEl.style.display = settings.perf ? 'block' : 'none'; saveSettings(); };
 // losing pointer lock (the browser eats the first Esc press) or the window losing focus pauses the game
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement) pointerLockWorks = true;
+  if (document.pointerLockElement) { pointerLockWorks = true; if (openMenu()) { document.exitPointerLock(); return; } } // granted late, with a menu already up
   if (!document.pointerLockElement && performance.now() - resumeGuard > 300) pauseGame();
 });
 // a refused lock (e.g. right after Esc, or an embed without the permission): clicks go back to striking
@@ -4567,6 +4580,7 @@ const punch = { off: new V3(), vel: new V3(), fov: 0, lens: 0 };
 function cameraPunch(dir, power) {
   const k = settings.shake ?? 1; punch.vel.addScaledVector(dir, 1.7 * power * k); punch.vel.clampLength(0, 4); punch.fov = Math.max(punch.fov, 2.4 * power * k);
 }
+let titleT = 0;
 const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches;
 function updateCamera(dt) {
   if (game.state === 'title') {
@@ -5014,8 +5028,8 @@ function tick(rdt) {
       if (game.betweenT <= 0) { if (P.state !== 'dead') P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; startRound(game.round + 1); }
     }
   } else {
-    applyHero(POSE.relaxed, 6, dt);
-    hero.root.position.set(0, 0, 7); hero.root.rotation.y = Math.PI;
+    applyHero(breathe(atEase(CALM ? 0 : time), CALM ? 0 : time), titleT > 0 ? 6 : 1e4, dt); titleT += dt; // the first frame takes the pose at once
+    hero.root.position.set(0, groundH(0, 7), 7); hero.root.rotation.y = Math.PI; plantFeet(dt);
   }
   if ((daylightT -= rdt) <= 0) { daylightT = 2; Daylight.update(); } // the clock moves slowly: a few updates a minute is plenty
   Ambience.update(rdt);
