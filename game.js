@@ -63,12 +63,18 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap; // with a radius (see `sun`): softer edges than PCFSoft, for fewer texture reads
 renderer.toneMapping = THREE.CustomToneMapping; // filmic, then graded (above)
 renderer.toneMappingExposure = 0.9;
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+renderer.xr.setFoveation?.(1);
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x8e9296, 0.0058);
 const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.1, 400);
 camera.position.set(0, 4, 14);
+const tmpCamW = new V3();
+let xrActive = false;
+function camWorldPos(out = tmpCamW) { return xrActive ? camera.getWorldPosition(out) : out.copy(camera.position); }
 
 // three.js keeps the vertical field of view fixed, so a tall, narrow (portrait) screen would see only a sliver of the
 // arena: widen the vertical view until the horizontal one is at least ~64°
@@ -78,6 +84,7 @@ function fitFov() {
 }
 fitFov(); camera.updateProjectionMatrix();
 addEventListener('resize', () => {
+  if (renderer.xr.isPresenting || xrActive) return;
   camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   for (const p of particleSystems) p.mat.uniforms.scale.value = pointScale();
@@ -1863,7 +1870,8 @@ const ArenaBolt = unseeded(() => {
   const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = 4; scene.add(m);
   let next = 18, life = 0, first = true; const LIFE = 0.34, a = new V3(), still = new V3();
   function strike(x, z) {
-    const y0 = groundH(x, z), rx = camera.position.z - z, rz = x - camera.position.x, l = Math.hypot(rx, rz) || 1, pts = [];
+    const cp = camWorldPos(tmpV);
+    const y0 = groundH(x, z), rx = cp.z - z, rz = x - cp.x, l = Math.hypot(rx, rz) || 1, pts = [];
     for (let i = 0; i <= SEG; i++) { const t = i / SEG, w = Math.min(1, t * 5) * 1.7; pts.push([x + rand(-w, w) + t * 9, y0 + 46 * t ** 1.3, z + rand(-w, w) - t * 6]); }
     for (let k = 0; k < 2; k++) pts.forEach(([px, py, pz], i) => { const w = k ? 0.07 : 0.6; for (const s of [0, 1]) { const o = ((k * (SEG + 1) + i) * 2 + s) * 3, q = (s ? w : -w); pos[o] = px + rx / l * q; pos[o + 1] = py; pos[o + 2] = pz + rz / l * q; } });
     geo.attributes.position.needsUpdate = true; life = LIFE;
@@ -2036,7 +2044,7 @@ const Weather = (() => {
     lines.visible = r > 0.01;
     if (lines.visible) {
       mat.opacity = 0.42 * r;
-      const cp = camera.position, n = Math.floor(N * r);
+      const cp = camWorldPos(tmpV), n = Math.floor(N * r);
       for (let i = 0; i < N; i++) {
         const o = i * 6, s3 = i * 3;
         if (i >= n) { pos.fill(0, o, o + 6); continue; }
@@ -3379,7 +3387,8 @@ class Beast {
   // stereo position of this bird's calls: where it is to the left / right of the camera's view, kept off the hard edges
   pan() {
     camera.getWorldDirection(tmpPanV); const rx = -tmpPanV.z, rz = tmpPanV.x, l = Math.hypot(rx, rz) || 1;
-    const dx = this.pos.x - camera.position.x, dz = this.pos.z - camera.position.z, d = Math.hypot(dx, dz) || 1;
+    const cp = camWorldPos(tmpV);
+    const dx = this.pos.x - cp.x, dz = this.pos.z - cp.z, d = Math.hypot(dx, dz) || 1;
     return clamp((dx * rx + dz * rz) / (l * d), -1, 1) * 0.75;
   }
   startPeck(n, wind = 0.38) { this.pecks = n; this.pw = wind / Math.sqrt(this.aggr); this.setState('peckWind'); }
@@ -3626,16 +3635,18 @@ function hitPlayer(e, dmg, heavy) {
   let guardBroken = false;
   const dir = new V3(P.pos.x - e.pos.x, 0, P.pos.z - e.pos.z).normalize();
   hero.root.updateMatrixWorld(true);
-  if (P.state === 'block' && facing) {
+  if ((P.state === 'block' || vr.isGuardingToward(e)) && facing) {
     const cost = heavy ? 38 : 16;
     const sp = hero.swordMid.getWorldPosition(new V3());
     if (P.st >= cost) {
-      P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18);
+      P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
       if (heavy) Marks.scuff(P.pos.x + dir.x * 0.4, P.pos.z + dir.z * 0.4, Math.atan2(dir.x, dir.z), 1);
       P.vel.copy(dir).multiplyScalar(heavy ? 5 : 2); hitStop = heavy ? 0.12 : 0.08; popText(sp, 'PARRY', 'block');
+      if (xrActive) vr.haptic(vr.domHand(), heavy ? 0.9 : 0.55, heavy ? 140 : 80);
       e.onBlocked(heavy); return true;
     }
     P.st = 0; SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
+    if (xrActive) vr.haptic(vr.domHand(), 1, 160);
     guardBroken = true;
   }
   // a moment of mercy after a hit: until he has his feet again and a beat to answer, another bird can't cut in, or a
@@ -3645,7 +3656,9 @@ function hitPlayer(e, dmg, heavy) {
   const hp = P.pos.clone().add(new V3(0, 1.35, 0));
   popText(hp, String(dmg), 'player');
   bloodBurst(hp, dir, 14);
-  shake = Math.max(shake, heavy ? 0.6 : 0.35); hitStop = heavy ? 0.1 : 0.06; vignetteA = 1; squash(P, heavy ? 0.16 : 0.09); cameraPunch(dir, heavy ? 1.2 : 0.7);
+  if (!xrActive) { shake = Math.max(shake, heavy ? 0.6 : 0.35); cameraPunch(dir, heavy ? 1.2 : 0.7); }
+  else { vr.haptic('both', heavy ? 0.85 : 0.45, heavy ? 150 : 80); }
+  hitStop = heavy ? 0.1 : 0.06; vignetteA = 1; squash(P, heavy ? 0.16 : 0.09);
   impact(hp, dir, heavy ? 0.9 : 0.45, [1.0, 0.36, 0.2]);
   P.pain = Math.min(1.6, (P.pain || 0) + (heavy ? 1.2 : 0.8)); P.painSeed = rand(0, 10);
   P.combo = 0;
@@ -3701,6 +3714,7 @@ function startAttack(step, lf, rt, target, fw) {
 
 // ============================================================ player update
 function updatePlayer(dt) {
+  if (xrActive) { vr.updatePlayer(dt); return; }
   const target = currentTarget();
   P.visYaw = 0;
   P.iframes = Math.max(0, P.iframes - dt); P.stDelay -= dt;
@@ -4028,6 +4042,7 @@ function separate() {
 const game = { state: 'title', round: 0, betweenT: 0, deadT: 0, msgT: 0, victoryT: 0 };
 const $ = id => document.getElementById(id);
 function showMsg(text, sub = '', dur = 2.2) {
+  if (xrActive) { vr.showBanner(text, sub, dur); return; }
   $('msg').textContent = text; $('msg').style.opacity = 1;
   $('sub').textContent = sub; $('sub').style.opacity = sub ? 1 : 0;
   game.msgT = dur;
@@ -4073,6 +4088,7 @@ function onPlayerDeath() {
   const prevBest = bestRound, newBest = game.round > prevBest;
   if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
   setTimeout(() => {
+    if (xrActive) { vr.openMenu('fallen'); return; }
     $('fallenRound').textContent = 'You reached round ' + toRoman(game.round) + '.';
     $('fallenBest').textContent = newBest ? (prevBest ? 'A new best!' : '') : 'Your best: round ' + toRoman(prevBest);
     $('fallenBest').classList.toggle('newbest', newBest);
@@ -4089,6 +4105,7 @@ function resetHero() {
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
   Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
+  if (xrActive) vr.reset();
 }
 function resetGame() { resetHero(); startRound(1); }
 // back to the title screen from a paused or lost fight
@@ -4121,7 +4138,7 @@ $('startBtn').onclick = $('againBtn').onclick = begin;
 
 // ============================================================ pause menu
 // res: 'auto' (adapts to the frame rate) or a fixed share of the full resolution. Phones start without light shafts.
-const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic' };
+const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic', vrMove: 'both', vrTurn: 'snap', vrHand: 'right' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-settings') || '{}')); } catch (e) { /* storage unavailable */ }
 // brightness (like medieval-sim's): scales the tone-mapping exposure, so it lifts the gloom without washing out the sky
 const applyBright = () => Daylight.update(); // brightness scales the exposure, which the time of day also sets
@@ -4181,6 +4198,7 @@ function openSheet(id) {
   $('optMusic').value = Music.volume; $('optSound').value = settings.sound; $('optSens').value = settings.sens; $('optLock').checked = lockOn;
   $('optBright').value = settings.bright; $('optShake').value = settings.shake ?? 1; $('optWeather').value = settings.weather; $('optShafts').checked = settings.shafts !== false;
   $('optRes').value = String(settings.res); $('optPerf').checked = !!settings.perf; $('optControls').value = gothic() ? 'gothic' : 'classic';
+  $('optVrMove').value = settings.vrMove || 'both'; $('optVrTurn').value = settings.vrTurn || 'snap'; $('optVrHand').value = settings.vrHand || 'right';
   RANGES.forEach(paintRange);
   sheetFrom = document.activeElement; showTab(id);
   $('sheet').classList.remove('hidden');
@@ -4245,17 +4263,21 @@ $('optWeather').onchange = e => { settings.weather = e.target.value; saveSetting
 $('optShafts').onchange = e => { settings.shafts = e.target.checked; saveSettings(); };
 $('optRes').onchange = e => { settings.res = e.target.value === 'auto' ? 'auto' : +e.target.value; applyResSetting(); saveSettings(); };
 $('optPerf').onchange = e => { settings.perf = e.target.checked; perfEl.style.display = settings.perf ? 'block' : 'none'; saveSettings(); };
+$('optVrMove').onchange = e => { settings.vrMove = e.target.value; saveSettings(); vr.refreshMenu?.(); };
+$('optVrTurn').onchange = e => { settings.vrTurn = e.target.value; saveSettings(); vr.refreshMenu?.(); };
+$('optVrHand').onchange = e => { settings.vrHand = e.target.value; saveSettings(); vr.refreshMenu?.(); };
 // losing pointer lock (the browser eats the first Esc press) or the window losing focus pauses the game
 document.addEventListener('pointerlockchange', () => {
+  if (xrActive) return;
   if (document.pointerLockElement) { pointerLockWorks = true; if (openMenu()) { document.exitPointerLock(); return; } } // granted late, with a menu already up
   if (!document.pointerLockElement && performance.now() - resumeGuard > 300) pauseGame();
 });
 // a refused lock (e.g. right after Esc, or an embed without the permission): clicks go back to striking
 document.addEventListener('pointerlockerror', () => { pointerLockWorks = false; });
-addEventListener('blur', () => pauseGame());
+addEventListener('blur', () => { if (!xrActive) pauseGame(); });
 // a hidden tab goes silent (medieval-sim does the same), so two open tabs never play over each other
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { pauseGame(); AC?.suspend(); } else AC?.resume();
+  if (document.hidden) { if (!xrActive) pauseGame(); AC?.suspend(); } else AC?.resume();
 });
 
 // ============================================================ input
@@ -4559,6 +4581,7 @@ function goFullscreen() {
 // ============================================================ camera / hud / pops
 const pops = [];
 function popText(p, text, cls) {
+  if (xrActive) { vr.popText(p, text, cls); return; }
   const el = document.createElement('div'); el.className = 'pop ' + cls; el.textContent = text;
   $('pops').appendChild(el); pops.push({ el, p: p.clone().add(new V3(rand(-0.2, 0.2), 0, rand(-0.2, 0.2))), t: 0 });
 }
@@ -4884,6 +4907,12 @@ const Shafts = (() => {
 const prepassList = []; let sortedFor = -1, sortAge = 0;
 const OCC = 2;
 function sortLayers() {
+  if (xrActive) {
+    prepassList.length = 0;
+    scene.traverse(o => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) o.layers.set(0); });
+    sortedFor = scene.children.length; sortAge = 0;
+    return;
+  }
   prepassList.length = 0;
   scene.traverse(o => {
     if (!o.isMesh && !o.isPoints && !o.isLine) return;
@@ -4903,6 +4932,14 @@ function sortLayers() {
 }
 function drawFrame() {
   if (scene.children.length !== sortedFor || ++sortAge > 60) sortLayers();
+  if (xrActive) {
+    camera.layers.set(0);
+    const xrCam = renderer.xr.getCamera?.();
+    if (xrCam) { xrCam.layers.set(0); if (xrCam.cameras) for (const c of xrCam.cameras) c.layers.set(0); }
+    if ((shadowFrame = (shadowFrame + 1) % 3) === 0) renderer.shadowMap.needsUpdate = true;
+    renderer.autoClear = true; renderer.render(scene, camera);
+    return;
+  }
   prepassed.length = 0;
   for (const o of prepassList) { if (!o.parent) continue; prepassed.push(o, o.material); o.material = o.userData.depthMat || (o.userData.depthMat = depthMat(o)); }
   camera.layers.set(0);
@@ -4949,12 +4986,14 @@ const GPUT = (() => { // GPU frame timing, if the browser offers it
   };
 })();
 function setRes(pr, why) {
+  if (renderer.xr.isPresenting || xrActive) return;
   pixelRatio = pr; renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight);
   for (const p of particleSystems) p.mat.uniforms.scale.value = pointScale();
   RES.last = why; frCool = 4; frTimes.length = 0; gpuTimes.length = 0;
   (window.__resLog = window.__resLog || []).push(`${new Date().toLocaleTimeString()} ${pr.toFixed(3)}× ${why}`);
 }
 function adaptResolution(fdt) {
+  if (renderer.xr.isPresenting || xrActive) return;
   GPUT?.poll();
   if (!(fdt > 0) || fdt > 0.25) return;           // tab switches and one-off hitches don't count
   frTimes.push(fdt * 1000); frCool -= fdt;
@@ -4994,21 +5033,29 @@ function updatePerf(dt) {
   const w = Weather.wx;
   perfEl.textContent = `${RES.fps.toFixed(0)} fps · frame ${RES.frameMs.toFixed(1)} ms\nGPU ${RES.gpu === null ? (GPUT ? 'measuring…' : 'n/a in this browser') : RES.gpu.toFixed(1) + ' ms'}\nresolution ${pixelRatio.toFixed(3)}× (max ${MAX_PR})\nrain ${w.rain.toFixed(2)} · clouds ${w.cloud.toFixed(2)} · barrier ${Weather.agitation.toFixed(2)}\nlast change: ${RES.last}`;
 }
-function loop(now) {
-  requestAnimationFrame(loop);
+function loop(now, xrFrame) {
+  if (!now) now = performance.now();
   // `now` is when the frame began, which after a long load can lie before the `last` set at the end of it. Time must not
   // run backwards then: every eased motion would run away from its target, and the hero's arms fold through his body.
   const rdt = clamp((now - last) / 1000, 0, 0.05); last = now;
+  if (xrActive && vr.menuOpen) {
+    vr.update(rdt, xrFrame);
+    Weather.silence();
+    if (!window.__noRender) drawFrame();
+    pressed.clear();
+    return;
+  }
   if (paused) { gamepad.poll(rdt); Weather.silence(); if (!window.__noRender) drawFrame(); pressed.clear(); return; }
-  tick(rdt);
-  adaptResolution((now - prevNow) / 1000); prevNow = now;
-  if (!window.__noRender) { GPUT?.begin(); drawFrame(); GPUT?.end(); } // debug: __noRender = true keeps the page responsive in software-rendered tests
+  tick(rdt, xrFrame);
+  if (!xrActive) { adaptResolution((now - prevNow) / 1000); prevNow = now; }
+  if (!window.__noRender) { if (!xrActive) GPUT?.begin(); drawFrame(); if (!xrActive) GPUT?.end(); } // debug: __noRender = true keeps the page responsive in software-rendered tests
   updatePerf(rdt);
   pressed.clear();
 }
 // one step of the world, without drawing (rdt: real seconds; dt: game seconds, slowed by hit-stop and slow motion)
-function tick(rdt) {
-  gamepad.poll(rdt);
+function tick(rdt, xrFrame) {
+  if (!xrActive) gamepad.poll(rdt);
+  else vr.update(rdt, xrFrame);
   let dt = rdt; realT += rdt;
   if (hitStop > 0) { hitStop -= rdt; dt *= 0.06; }
   else if (slowMo > 0) { slowMo -= rdt; dt *= 0.35; }
@@ -5016,10 +5063,11 @@ function tick(rdt) {
 
   if (game.state !== 'title') {
     updatePlayer(dt);
-    const tg = currentTarget(), cand = !tg && P.drawn && P.state !== 'dead' ? acquireLock() : null;
+    const tg = xrActive ? null : currentTarget(), cand = !xrActive && !tg && P.drawn && P.state !== 'dead' ? acquireLock() : null;
     for (const e of beasts) e.hl = e === tg ? 1 : e === cand ? 0.35 : 0;
     if (!window.__freezeAI) for (const e of beasts) e.update(dt);
     separate();
+    if (xrActive) vr.postPhysics(dt, rdt);
     if (game.state === 'between') {
       game.betweenT -= rdt;
       if (game.healLeft > 0 && P.state !== 'dead' && game.betweenT < 3.6) { // after the last kill's hit-stop and slow-mo
@@ -5043,14 +5091,1099 @@ function tick(rdt) {
   const fighting = game.state === 'play' && beasts.some(e => !e.dead && e.state !== 'wait');
   Music.setTheme(fighting ? 'fight' : Daylight.st.night > 0.5 ? 'night' : 'day');
   fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt);
-  updateCamera(rdt);
-  sky.position.copy(camera.position);
-  updateHUD(rdt); updatePops(rdt); updateMsg(rdt);
+  if (!xrActive) updateCamera(rdt);
+  else vr.updateHUD(rdt);
+  sky.position.copy(camWorldPos());
+  if (!xrActive) { updateHUD(rdt); updatePops(rdt); }
+  updateMsg(rdt);
 }
+
+// ============================================================ WebXR / Oculus Quest 2
+// Full standalone Quest 2 support inside game.js (no external assets): Touch controllers + optical hand tracking,
+// continuous swept sword collision & physical parrying, thumbstick locomotion + parabolic arc teleport, and 3D HUD/menus.
+const vr = unseeded(() => {
+  const rig = new THREE.Group(); rig.visible = false; rig.rotation.order = 'YXZ'; scene.add(rig);
+  const swordMount = new THREE.Group(); swordMount.visible = false; rig.add(swordMount);
+  const swordPivot = new THREE.Group(); swordMount.add(swordPivot);
+
+  // Controller sword angle: both hero.glb and primitive hero have blade along +Z, cutting edges along ±X, flat along ±Y.
+  const ALPHA = 0.65;
+  const ctrlSwordQuat = new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(
+      new V3(0, Math.cos(ALPHA), Math.sin(ALPHA)),
+      new V3(1, 0, 0),
+      new V3(0, Math.sin(ALPHA), -Math.cos(ALPHA))
+    )
+  );
+  const ctrlSwordPos = new V3(0, -0.02, 0.02);
+
+  // Procedural medieval materials reused across gauntlets and tracked hands
+  const mSteel = std(0xb4bcc6, 0.5, 0.9, { roughnessMap: metalRough, envMapIntensity: 0.65 });
+  const mLeather = std(0x462d1c, 0.85, 0.05);
+  const mIron = std(0x4b4d52, 0.72, 0.75, { roughnessMap: metalRough });
+  const mSkin = std(0xb88462, 0.7, 0);
+
+  // Standard WebXR hand joint order (25 joints per hand)
+  const HAND_JOINTS = [
+    'wrist',
+    'thumb-metacarpal', 'thumb-phalanx-proximal', 'thumb-phalanx-distal', 'thumb-tip',
+    'index-finger-metacarpal', 'index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate', 'index-finger-phalanx-distal', 'index-finger-tip',
+    'middle-finger-metacarpal', 'middle-finger-phalanx-proximal', 'middle-finger-phalanx-intermediate', 'middle-finger-phalanx-distal', 'middle-finger-tip',
+    'ring-finger-metacarpal', 'ring-finger-phalanx-proximal', 'ring-finger-phalanx-intermediate', 'ring-finger-phalanx-distal', 'ring-finger-tip',
+    'pinky-finger-metacarpal', 'pinky-finger-phalanx-proximal', 'pinky-finger-phalanx-intermediate', 'pinky-finger-phalanx-distal', 'pinky-finger-tip',
+  ];
+  const BONE_PAIRS = [
+    ['wrist', 'thumb-metacarpal'], ['thumb-metacarpal', 'thumb-phalanx-proximal'], ['thumb-phalanx-proximal', 'thumb-phalanx-distal'], ['thumb-phalanx-distal', 'thumb-tip'],
+    ['wrist', 'index-finger-metacarpal'], ['index-finger-metacarpal', 'index-finger-phalanx-proximal'], ['index-finger-phalanx-proximal', 'index-finger-phalanx-intermediate'], ['index-finger-phalanx-intermediate', 'index-finger-phalanx-distal'], ['index-finger-phalanx-distal', 'index-finger-tip'],
+    ['wrist', 'middle-finger-metacarpal'], ['middle-finger-metacarpal', 'middle-finger-phalanx-proximal'], ['middle-finger-phalanx-proximal', 'middle-finger-phalanx-intermediate'], ['middle-finger-phalanx-intermediate', 'middle-finger-phalanx-distal'], ['middle-finger-phalanx-distal', 'middle-finger-tip'],
+    ['wrist', 'ring-finger-metacarpal'], ['ring-finger-metacarpal', 'ring-finger-phalanx-proximal'], ['ring-finger-phalanx-proximal', 'ring-finger-phalanx-intermediate'], ['ring-finger-phalanx-intermediate', 'ring-finger-phalanx-distal'], ['ring-finger-phalanx-distal', 'ring-finger-tip'],
+    ['wrist', 'pinky-finger-metacarpal'], ['pinky-finger-metacarpal', 'pinky-finger-phalanx-proximal'], ['pinky-finger-phalanx-proximal', 'pinky-finger-phalanx-intermediate'], ['pinky-finger-phalanx-intermediate', 'pinky-finger-phalanx-distal'], ['pinky-finger-phalanx-distal', 'pinky-finger-tip'],
+  ];
+
+  const jointGeo = new THREE.SphereGeometry(0.011, 8, 6);
+  const boneGeo = new THREE.CylinderGeometry(0.008, 0.009, 1, 6);
+  const bracerGeo = new THREE.CylinderGeometry(0.044, 0.052, 0.14, 10);
+  const palmGeo = new THREE.BoxGeometry(0.075, 0.022, 0.085);
+  const knuckleGeo = new THREE.BoxGeometry(0.078, 0.028, 0.024);
+
+  function buildGauntlet() {
+    const g = new THREE.Group();
+    const cuff = new THREE.Mesh(bracerGeo, mSteel); cuff.rotation.x = Math.PI / 2; cuff.position.set(0, -0.01, 0.1); g.add(cuff);
+    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.064, 0.085), mLeather); fist.position.set(0, -0.01, 0.0); g.add(fist);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.022, 0.062), mSteel); plate.position.set(0, 0.022, -0.005); g.add(plate);
+    const kn = new THREE.Mesh(knuckleGeo, mIron); kn.position.set(0, 0.016, -0.036); g.add(kn);
+    g.visible = false;
+    return g;
+  }
+
+  function buildTrackedHand() {
+    const g = new THREE.Group(); g.visible = false;
+    const spheres = {}, bones = [];
+    for (const name of HAND_JOINTS) {
+      const m = new THREE.Mesh(jointGeo, name.endsWith('tip') ? mSkin : mIron);
+      const r = name === 'wrist' ? 1.35 : name.endsWith('metacarpal') ? 1.1 : name.endsWith('tip') ? 0.78 : 0.92;
+      m.scale.setScalar(r); m.visible = false; g.add(m); spheres[name] = m;
+    }
+    for (const [a, b] of BONE_PAIRS) {
+      const mat = a === 'wrist' ? mLeather : (b.endsWith('tip') ? mSkin : mSteel);
+      const m = new THREE.Mesh(boneGeo, mat); m.visible = false; g.add(m); bones.push({ a, b, m });
+    }
+    const bracer = new THREE.Mesh(bracerGeo, mSteel); bracer.scale.set(0.85, 0.85, 0.85); bracer.rotation.x = Math.PI / 2; bracer.visible = false; g.add(bracer);
+    const plate = new THREE.Mesh(palmGeo, mSteel); plate.visible = false; g.add(plate);
+    return { group: g, spheres, bones, bracer, plate };
+  }
+
+  const slots = [0, 1].map(i => {
+    const ctrl = renderer.xr.getController(i);
+    const grip = renderer.xr.getControllerGrip(i);
+    const hand = renderer.xr.getHand(i);
+    const gauntlet = buildGauntlet(); grip.add(gauntlet);
+    const handMesh = buildTrackedHand(); rig.add(handMesh.group);
+    rig.add(ctrl, grip, hand);
+    const s = {
+      i, ctrl, grip, hand, gauntlet, handMesh,
+      handedness: null, inputSource: null, isHand: false,
+      selectHeld: false, pinchHeld: false, prevBtns: [],
+      snapArmed: true, handHoldT: 0,
+      hasHandPose: false, handPos: new V3(), handQuat: new THREE.Quaternion(),
+      fakeJoints: null,
+    };
+    const onConnect = e => {
+      const src = e.data;
+      s.inputSource = src;
+      s.handedness = src.handedness || null;
+      s.isHand = !!src.hand;
+    };
+    const onDisconnect = () => {
+      s.inputSource = null; s.handedness = null; s.isHand = false;
+      s.selectHeld = false; s.pinchHeld = false; s.prevBtns.length = 0;
+      s.gauntlet.visible = false; s.handMesh.group.visible = false;
+    };
+    ctrl.addEventListener('connected', onConnect);
+    ctrl.addEventListener('disconnected', onDisconnect);
+    hand.addEventListener('connected', onConnect);
+    hand.addEventListener('disconnected', onDisconnect);
+    ctrl.addEventListener('selectstart', () => { s.selectHeld = true; if (state.menuOpen) state.menuClickPending = s.handedness || 'right'; });
+    ctrl.addEventListener('selectend', () => { s.selectHeld = false; });
+    hand.addEventListener('pinchstart', () => { s.pinchHeld = true; if (state.menuOpen) state.menuClickPending = s.handedness || 'right'; });
+    hand.addEventListener('pinchend', () => { s.pinchHeld = false; });
+    return s;
+  });
+
+  // Teleport arc + pulsing target ring
+  const TP_STEPS = 24;
+  const tpPositions = new Float32Array((TP_STEPS + 1) * 3);
+  const tpGeo = new THREE.BufferGeometry();
+  tpGeo.setAttribute('position', new THREE.BufferAttribute(tpPositions, 3));
+  const tpMat = new THREE.LineBasicMaterial({ color: 0xf0cf8a, transparent: true, opacity: 0.9, depthWrite: false });
+  const tpLine = new THREE.Line(tpGeo, tpMat); tpLine.frustumCulled = false; tpLine.visible = false; scene.add(tpLine);
+  const tpRingMat = new THREE.MeshBasicMaterial({ color: 0xf0cf8a, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
+  const tpRing = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.42, 32).rotateX(-Math.PI / 2), tpRingMat); tpRing.visible = false; scene.add(tpRing);
+  const tpCore = new THREE.Mesh(new THREE.CircleGeometry(0.14, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf0cf8a, transparent: true, opacity: 0.35, depthWrite: false })); tpRing.add(tpCore);
+
+  // Laser pointer for 3D VR menu
+  const laserPositions = new Float32Array(6);
+  const laserGeo = new THREE.BufferGeometry(); laserGeo.setAttribute('position', new THREE.BufferAttribute(laserPositions, 3));
+  const laserLine = new THREE.Line(laserGeo, new THREE.LineBasicMaterial({ color: 0xf0cf8a, transparent: true, opacity: 0.85 }));
+  laserLine.frustumCulled = false; laserLine.visible = false; scene.add(laserLine);
+  const laserDot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0c0, depthTest: false }));
+  laserDot.renderOrder = 1000; laserDot.visible = false; scene.add(laserDot);
+
+  // Wrist HUD (off-hand inner wrist)
+  const wristCv = document.createElement('canvas'); wristCv.width = 256; wristCv.height = 136;
+  const wristCtx = wristCv.getContext('2d');
+  const wristTex = new THREE.CanvasTexture(wristCv); wristTex.colorSpace = THREE.SRGBColorSpace;
+  const wristHUD = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), new THREE.MeshBasicMaterial({ map: wristTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  wristHUD.visible = false; rig.add(wristHUD);
+
+  // Floating beast HP bar sprite
+  const foeCv = document.createElement('canvas'); foeCv.width = 320; foeCv.height = 56;
+  const foeCtx = foeCv.getContext('2d');
+  const foeTex = new THREE.CanvasTexture(foeCv); foeTex.colorSpace = THREE.SRGBColorSpace;
+  const foeBar = new THREE.Sprite(new THREE.SpriteMaterial({ map: foeTex, transparent: true, depthTest: false }));
+  foeBar.scale.set(1.25, 0.22, 1); foeBar.visible = false; foeBar.renderOrder = 20; scene.add(foeBar);
+
+  // 3D Round / Victory banner
+  const banCv = document.createElement('canvas'); banCv.width = 512; banCv.height = 160;
+  const banCtx = banCv.getContext('2d');
+  const banTex = new THREE.CanvasTexture(banCv); banTex.colorSpace = THREE.SRGBColorSpace;
+  const banMat = new THREE.MeshBasicMaterial({ map: banTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+  const banMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.66), banMat); banMesh.visible = false; banMesh.renderOrder = 50; scene.add(banMesh);
+
+  // Camera-attached damage vignette & teleport comfort blink
+  const vigMat = new THREE.ShaderMaterial({
+    transparent: true, depthTest: false, depthWrite: false,
+    uniforms: { uDmg: { value: 0 }, uBlink: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uDmg, uBlink; varying vec2 vUv;
+      void main(){
+        float d = length((vUv - 0.5) * 2.0);
+        float red = smoothstep(0.55, 1.3, d) * uDmg * 0.72;
+        float blk = uBlink * 0.85;
+        vec3 col = mix(vec3(0.65, 0.04, 0.03), vec3(0.02, 0.01, 0.01), blk);
+        gl_FragColor = vec4(col, max(red, blk));
+      }`,
+  });
+  const vigQuad = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), vigMat);
+  vigQuad.position.set(0, 0, -0.25); vigQuad.renderOrder = 999; vigQuad.visible = false;
+
+  // Pooled 3D popup sprites
+  const POP_POOL = 16;
+  const popPool = Array.from({ length: POP_POOL }, () => {
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+    const ctx = cv.getContext('2d');
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthTest: false });
+    const sp = new THREE.Sprite(mat); sp.scale.set(0.8, 0.2, 1); sp.visible = false; sp.renderOrder = 30; scene.add(sp);
+    return { cv, ctx, tex, mat, sp, active: false, t: 0, pos: new V3() };
+  });
+
+  // Interactive 3D Pause & Fallen menu panel
+  const menuCv = document.createElement('canvas'); menuCv.width = 512; menuCv.height = 512;
+  const menuCtx = menuCv.getContext('2d');
+  const menuTex = new THREE.CanvasTexture(menuCv); menuTex.colorSpace = THREE.SRGBColorSpace;
+  const menuMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), new THREE.MeshBasicMaterial({ map: menuTex, transparent: true, depthTest: false, side: THREE.DoubleSide }));
+  menuMesh.visible = false; menuMesh.renderOrder = 100; scene.add(menuMesh);
+  let menuButtons = [], hoveredBtn = -1;
+
+  // Scratch vectors / matrices
+  const vA = new V3(), vB = new V3(), vC = new V3(), vD = new V3(), vE = new V3(), vF = new V3();
+  const prevBase = new V3(), prevTip = new V3(), prevMid = new V3();
+  const currBase = new V3(), currTip = new V3(), currMid = new V3();
+  const sBase = new V3(), sTip = new V3(), tmpHit = new V3(), tmpClose = new V3();
+  const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion();
+  const headFwd = new V3(), headRight = new V3(), prevHeadLocal = new V3();
+  const tmpScl = new V3(), jW = new V3(), jI = new V3(), jM = new V3(), jP = new V3(), rayTmp = new V3(), hudPos = new V3(), hudQ = new THREE.Quaternion();
+
+  function readPose(obj, outPos, outQuat) {
+    if (obj.matrixAutoUpdate === false) obj.matrix.decompose(outPos, outQuat, tmpScl);
+    else { outPos.copy(obj.position); outQuat.copy(obj.quaternion); }
+  }
+  function jointPos(j, out) {
+    if (!j || j.visible === false) return null;
+    if (j.matrix && j.matrixAutoUpdate === false) return out.setFromMatrixPosition(j.matrix);
+    return out.copy(j.position);
+  }
+
+  const state = {
+    active: false, session: null, rigYaw: 0, downDip: 0,
+    hasPrevHead: false, hasPrevBlade: false, justMoved: false,
+    swordSpeed: 0, peakSpeed: 0, peakT: 0, whooshCd: 0,
+    swingDir: new V3(0, 0, -1), moveVel: new V3(),
+    hitCd: new Map(), lastHitDir: new Map(), insideBeast: new Set(),
+    tpAiming: false, tpValid: false, tpPoint: new V3(), tpCd: 0, tpByDom: false, blinkT: 0,
+    menuOpen: false, menuMode: 'pause', menuClickPending: null,
+    bannerT: 0, bannerDur: 2.2,
+    wristT: 0, wristKey: '', foeKey: '',
+    gaitAcc: 0,
+  };
+
+  const domHand = () => (settings.vrHand === 'left' ? 'left' : 'right');
+  const offHand = () => (domHand() === 'right' ? 'left' : 'right');
+  const slotBySide = side => slots.find(s => s.handedness === side) || (side === 'right' ? slots[0] : slots[1]);
+
+  function haptic(side, intensity = 0.6, duration = 70) {
+    const targets = side === 'both' ? slots : [slotBySide(side)];
+    for (const s of targets) {
+      const act = s?.inputSource?.gamepad?.hapticActuators?.[0];
+      if (!act) continue;
+      try { act.pulse?.(clamp(intensity, 0, 1), duration)?.catch?.(() => {}); } catch (e) { /* unsupported */ }
+    }
+  }
+
+  // Exact closest point on segment AB to point P
+  function segPointDistSq(a, b, p, out) {
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+    const len2 = abx * abx + aby * aby + abz * abz;
+    const t = len2 > 1e-8 ? clamp(((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / len2, 0, 1) : 0;
+    out.set(a.x + abx * t, a.y + aby * t, a.z + abz * t);
+    return out.distanceToSquared(p);
+  }
+
+  // WebXR xr-standard thumbstick reading (Quest 2 Touch uses axes[2], axes[3])
+  function readStick(gp) {
+    if (!gp?.axes?.length) return [0, 0];
+    let x = 0, y = 0;
+    if (gp.axes.length >= 4) {
+      x = gp.axes[2] || 0; y = gp.axes[3] || 0;
+      if (Math.abs(x) < 0.01 && Math.abs(y) < 0.01 && (Math.abs(gp.axes[0] || 0) > 0.01 || Math.abs(gp.axes[1] || 0) > 0.01)) {
+        x = gp.axes[0] || 0; y = gp.axes[1] || 0;
+      }
+    } else { x = gp.axes[0] || 0; y = gp.axes[1] || 0; }
+    const m = Math.hypot(x, y), DZ = 0.16;
+    if (m < DZ) return [0, 0];
+    const k = Math.min(1, (m - DZ) / (1 - DZ)) / m;
+    return [x * k, y * k];
+  }
+
+  // Compute palm-anchored sword pose from WebXR hand joints (rig-local coordinates)
+  function computeHandSwordPose(joints, isRight, outPos, outQuat) {
+    const wrist = jointPos(joints?.['wrist'], jW);
+    const idx = jointPos(joints?.['index-finger-metacarpal'], jI);
+    const mid = jointPos(joints?.['middle-finger-metacarpal'], jM);
+    const pnk = jointPos(joints?.['pinky-finger-metacarpal'], jP);
+    if (!wrist || !idx || !mid || !pnk) return false;
+    outPos.lerpVectors(wrist, mid, 0.58);
+    vA.subVectors(mid, wrist).normalize(); // vFwd
+    vB.subVectors(idx, pnk).normalize();   // vAcross (pinky -> index)
+    vC.copy(vA).multiplyScalar(0.82).addScaledVector(vB, 0.57).normalize(); // zAxis (blade +Z)
+    vD.crossVectors(vA, vB).normalize();   // palmNormal
+    if (!isRight) vD.negate();
+    rayTmp.copy(vD).addScaledVector(vC, -vD.dot(vC)).normalize(); // yAxis (blade flat)
+    vF.crossVectors(rayTmp, vC).normalize(); // xAxis (cutting edge)
+    tmpM.makeBasis(vF, rayTmp, vC);
+    outQuat.setFromRotationMatrix(tmpM);
+    return true;
+  }
+
+  // Check thumb-to-index pinch hysteresis on tracked hand
+  function updateHandPinch(s) {
+    const j = s.fakeJoints || s.hand?.joints;
+    const tPos = jointPos(j?.['thumb-tip'], jW);
+    const iPos = jointPos(j?.['index-finger-tip'], jI);
+    if (!tPos || !iPos) return s.pinchHeld;
+    const d = tPos.distanceTo(iPos);
+    if (!s.pinchHeld && d < 0.028) { s.pinchHeld = true; if (state.menuOpen) state.menuClickPending = s.handedness || 'right'; }
+    else if (s.pinchHeld && d > 0.042) s.pinchHeld = false;
+    return s.pinchHeld;
+  }
+
+  function updateHandVisual(s) {
+    const joints = s.fakeJoints || s.hand?.joints;
+    const hm = s.handMesh;
+    const wrPos = jointPos(joints?.['wrist'], jW);
+    const showHand = (s.isHand || !!s.fakeJoints) && !!wrPos;
+    hm.group.visible = showHand;
+    s.gauntlet.visible = !showHand && !!s.inputSource && !s.isHand;
+    if (!showHand) return;
+    for (const name of HAND_JOINTS) {
+      const p = jointPos(joints[name], jI), m = hm.spheres[name];
+      if (p) { m.visible = true; m.position.copy(p); }
+      else m.visible = false;
+    }
+    for (const b of hm.bones) {
+      const pa = jointPos(joints[b.a], jW), pb = jointPos(joints[b.b], jI);
+      if (pa && pb) {
+        b.m.visible = true;
+        b.m.position.lerpVectors(pa, pb, 0.5);
+        vA.subVectors(pb, pa);
+        const len = vA.length();
+        if (len > 1e-4) {
+          b.m.scale.set(1, len, 1);
+          b.m.quaternion.setFromUnitVectors(UP, vA.divideScalar(len));
+        }
+      } else b.m.visible = false;
+    }
+    const wr = jointPos(joints['wrist'], jW);
+    const mid = jointPos(joints['middle-finger-metacarpal'], jM);
+    const idx = jointPos(joints['index-finger-metacarpal'], jI);
+    const pnk = jointPos(joints['pinky-finger-metacarpal'], jP);
+    if (wr && mid && idx && pnk) {
+      hm.bracer.visible = true; hm.plate.visible = true;
+      vA.subVectors(mid, wr).normalize();
+      vB.subVectors(idx, pnk).normalize();
+      vC.crossVectors(vA, vB).normalize();
+      if (s.handedness === 'left') vC.negate();
+      hm.bracer.position.copy(wr).addScaledVector(vA, -0.065);
+      hm.bracer.quaternion.setFromUnitVectors(new V3(0, 0, -1), vA);
+      hm.plate.position.lerpVectors(wr, mid, 0.55).addScaledVector(vC, -0.015);
+      tmpM.makeBasis(vB, vC, vA);
+      hm.plate.quaternion.setFromRotationMatrix(tmpM);
+    } else { hm.bracer.visible = hm.plate.visible = false; }
+  }
+
+  function updateSwordMount(rdt) {
+    const dom = slotBySide(domHand());
+    swordMount.visible = P.drawn && P.state !== 'dead';
+    if (!swordMount.visible) return;
+    const isRight = domHand() === 'right';
+    const joints = dom.fakeJoints || (dom.isHand ? dom.hand?.joints : null);
+    if (joints && computeHandSwordPose(joints, isRight, vE, tmpQ)) {
+      if (!dom.hasHandPose) { dom.handPos.copy(vE); dom.handQuat.copy(tmpQ); dom.hasHandPose = true; }
+      else {
+        const kp = 1 - Math.exp(-35 * Math.max(rdt, 1 / 120)), kq = 1 - Math.exp(-30 * Math.max(rdt, 1 / 120));
+        dom.handPos.lerp(vE, kp); dom.handQuat.slerp(tmpQ, kq);
+      }
+      dom.handHoldT = 0.15;
+      swordMount.position.copy(dom.handPos);
+      swordMount.quaternion.copy(dom.handQuat);
+      swordPivot.position.set(0, 0, 0);
+      swordPivot.quaternion.identity();
+    } else if (dom.hasHandPose && dom.isHand && dom.handHoldT > 0) {
+      dom.handHoldT -= rdt;
+      swordMount.position.copy(dom.handPos);
+      swordMount.quaternion.copy(dom.handQuat);
+      swordPivot.position.set(0, 0, 0);
+      swordPivot.quaternion.identity();
+    } else {
+      dom.hasHandPose = false;
+      readPose(dom.grip, swordMount.position, swordMount.quaternion);
+      swordPivot.position.copy(ctrlSwordPos);
+      swordPivot.quaternion.copy(ctrlSwordQuat);
+    }
+  }
+
+  function computeTeleportArc(origin, dir) {
+    const v0 = 9.5, g = -9.8, stepDt = 0.055;
+    let valid = false, hitIdx = TP_STEPS;
+    const p = vA.copy(origin), vel = vB.copy(dir).normalize().multiplyScalar(v0);
+    const outPt = vC.copy(origin);
+    tpPositions[0] = p.x; tpPositions[1] = p.y; tpPositions[2] = p.z;
+    let landed = false;
+    for (let i = 1; i <= TP_STEPS; i++) {
+      const px = p.x, py = p.y, pz = p.z;
+      p.addScaledVector(vel, stepDt); vel.y += g * stepDt;
+      const gh = groundH(p.x, p.z);
+      if (p.y <= gh && !landed) {
+        const t = clamp((py - gh) / Math.max(py - p.y, 1e-4), 0, 1);
+        outPt.set(lerp(px, p.x, t), gh, lerp(pz, p.z, t));
+        landed = true; hitIdx = i;
+        tpPositions[i * 3] = outPt.x; tpPositions[i * 3 + 1] = outPt.y + 0.03; tpPositions[i * 3 + 2] = outPt.z;
+        p.copy(outPt);
+      } else {
+        const yy = landed ? outPt.y + 0.03 : p.y;
+        tpPositions[i * 3] = landed ? outPt.x : p.x;
+        tpPositions[i * 3 + 1] = yy;
+        tpPositions[i * 3 + 2] = landed ? outPt.z : p.z;
+      }
+    }
+    if (landed) {
+      const r0 = Math.hypot(outPt.x, outPt.z);
+      valid = r0 <= ARENA_R - 0.5;
+      if (valid) {
+        keepOut(outPt, 0.4);
+        if (Math.hypot(outPt.x, outPt.z) > ARENA_R - 0.4) valid = false;
+      }
+      if (valid) {
+        for (const e of beasts) {
+          if (!e.dead && e.state !== 'wait' && Math.hypot(outPt.x - e.pos.x, outPt.z - e.pos.z) < e.radius + 0.35) { valid = false; break; }
+        }
+      }
+      outPt.y = groundH(outPt.x, outPt.z);
+      state.tpPoint.copy(outPt);
+    }
+    state.tpValid = landed && valid;
+    tpGeo.attributes.position.needsUpdate = true;
+    tpGeo.setDrawRange(0, Math.min(TP_STEPS, hitIdx) + 1);
+    const col = state.tpValid ? 0xf0cf8a : 0xc43a2b;
+    tpMat.color.setHex(col); tpRingMat.color.setHex(col); tpCore.material.color.setHex(col);
+    tpLine.visible = true;
+    tpRing.visible = landed;
+    if (landed) {
+      tpRing.position.set(outPt.x, outPt.y + 0.04, outPt.z);
+      const pulse = 1 + Math.sin(realT * 8) * 0.08;
+      tpRing.scale.setScalar(pulse);
+    }
+    return { valid: state.tpValid, point: state.tpPoint.clone(), landed };
+  }
+
+  function hideTeleport() {
+    state.tpAiming = false; state.tpValid = false;
+    tpLine.visible = false; tpRing.visible = false;
+  }
+
+  function commitTeleport() {
+    if (!state.tpValid || state.tpCd > 0 || P.state === 'dead') { hideTeleport(); return false; }
+    P.pos.set(state.tpPoint.x, 0, state.tpPoint.z);
+    P.vel.set(0, 0, 0);
+    state.justMoved = true; state.blinkT = 0.11; state.tpCd = 0.22;
+    P.iframes = Math.max(P.iframes, 0.16);
+    SFX.dodge(); dust(P.pos, 8, 0.35, 0.9);
+    haptic(offHand(), 0.35, 50);
+    hideTeleport();
+    return true;
+  }
+
+  function getAimRay(side, outOrig, outDir) {
+    const s = slotBySide(side);
+    const joints = s.fakeJoints || (s.isHand ? s.hand?.joints : null);
+    const wr = jointPos(joints?.['wrist'], jW);
+    const mid = jointPos(joints?.['middle-finger-metacarpal'], jM);
+    if (wr && mid) {
+      outOrig.copy(mid).applyMatrix4(rig.matrixWorld);
+      rayTmp.subVectors(mid, wr).normalize();
+      outDir.copy(rayTmp).transformDirection(rig.matrixWorld).normalize();
+      return true;
+    }
+    s.ctrl.updateWorldMatrix(true, false);
+    s.ctrl.getWorldPosition(outOrig);
+    outDir.set(0, 0, -1).applyQuaternion(s.ctrl.getWorldQuaternion(tmpQ)).normalize();
+    return true;
+  }
+
+  // ---- Wrist HUD & floating beast bar & 3D banner & 3D popups
+  function drawWristHUD() {
+    const ctx = wristCtx, W = 256, H = 136;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(20,12,8,0.82)'; ctx.fillRect(4, 4, W - 8, H - 8);
+    ctx.strokeStyle = 'rgba(217,180,106,0.8)'; ctx.lineWidth = 3; ctx.strokeRect(4, 4, W - 8, H - 8);
+    const hp = clamp(P.hp / P.maxHp, 0, 1), gh = clamp(P.ghostHp / P.maxHp, 0, 1), st = clamp(P.st / P.maxSt, 0, 1);
+    ctx.fillStyle = '#eadfc8'; ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(game.round > 0 ? 'ROUND ' + toRoman(game.round) : 'ARENA', 18, 28);
+    if (P.combo >= 2) { ctx.fillStyle = '#ffdca0'; ctx.textAlign = 'right'; ctx.fillText(P.combo + '×', W - 18, 28); ctx.textAlign = 'left'; }
+    // HP bar
+    ctx.fillStyle = '#140806'; ctx.fillRect(18, 42, W - 36, 22);
+    ctx.fillStyle = 'rgba(255,226,190,0.35)'; ctx.fillRect(18, 42, (W - 36) * gh, 22);
+    ctx.fillStyle = '#c42b1c'; ctx.fillRect(18, 42, (W - 36) * hp, 22);
+    // Stamina bar
+    ctx.fillStyle = '#140f06'; ctx.fillRect(18, 72, W - 36, 16);
+    ctx.fillStyle = '#cfa84c'; ctx.fillRect(18, 72, (W - 36) * st, 16);
+    ctx.fillStyle = 'rgba(234,223,200,0.75)'; ctx.font = '13px sans-serif';
+    const mv = settings.vrMove === 'stick' ? 'STICK' : settings.vrMove === 'teleport' ? 'TELEPORT' : 'STICK + TP';
+    ctx.fillText(mv + ' · ' + (P.drawn ? 'BLADE OUT' : 'SHEATHED'), 18, 112);
+    wristTex.needsUpdate = true;
+  }
+
+  function drawFoeBar(tgt) {
+    const ctx = foeCtx, W = 320, H = 56;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(18,10,6,0.78)'; ctx.fillRect(10, 24, W - 20, 22);
+    ctx.strokeStyle = 'rgba(217,180,106,0.8)'; ctx.lineWidth = 2; ctx.strokeRect(10, 24, W - 20, 22);
+    ctx.fillStyle = 'rgba(255,226,190,0.3)'; ctx.fillRect(12, 26, (W - 24) * clamp(tgt.ghostHp / tgt.maxHp, 0, 1), 18);
+    ctx.fillStyle = '#b9381c'; ctx.fillRect(12, 26, (W - 24) * clamp(tgt.hp / tgt.maxHp, 0, 1), 18);
+    ctx.fillStyle = '#f0d08a'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
+    const left = beasts.filter(e => !e.dead).length;
+    ctx.fillText(beasts.length > 1 ? `${tgt.name} · ${left} LEFT` : tgt.name, W / 2, 18);
+    foeTex.needsUpdate = true;
+  }
+
+  function showBanner(text, sub = '', dur = 2.2) {
+    const ctx = banCtx, W = 512, H = 160;
+    ctx.clearRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 54px serif';
+    ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(text, W / 2 + 2, 74);
+    ctx.fillStyle = '#f3dcab'; ctx.fillText(text, W / 2, 72);
+    if (sub) {
+      ctx.font = '24px sans-serif';
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(sub, W / 2 + 1, 118);
+      ctx.fillStyle = '#e8d8b8'; ctx.fillText(sub, W / 2, 116);
+    }
+    banTex.needsUpdate = true;
+    state.bannerT = dur; state.bannerDur = dur; banMesh.visible = true; banMat.opacity = 1;
+  }
+
+  function popText3D(p, text, cls) {
+    const slot = popPool.find(o => !o.active) || popPool[0];
+    const ctx = slot.ctx; ctx.clearRect(0, 0, 256, 64);
+    ctx.textAlign = 'center';
+    ctx.font = cls === 'crit' ? 'bold 46px sans-serif' : cls === 'timing' ? 'bold 26px sans-serif' : 'bold 38px sans-serif';
+    ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillText(text, 130, 44);
+    ctx.fillStyle = cls === 'crit' ? '#ffb347' : cls === 'player' ? '#ff5b4b' : cls === 'block' ? '#d6e0ea' : cls === 'timing' ? '#f6e7a8' : '#ffd9a0';
+    ctx.fillText(text, 128, 42);
+    slot.tex.needsUpdate = true;
+    slot.pos.copy(p).add(new V3(rand(-0.15, 0.15), 0.15, rand(-0.15, 0.15)));
+    slot.t = 0; slot.active = true; slot.sp.visible = true; slot.mat.opacity = 1;
+  }
+
+  // ---- Interactive 3D Pause & Fallen menu
+  function drawMenu() {
+    const ctx = menuCtx, W = 512, H = 512;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(20,12,8,0.94)'; ctx.fillRect(16, 16, W - 32, H - 32);
+    ctx.strokeStyle = '#d9b46a'; ctx.lineWidth = 4; ctx.strokeRect(16, 16, W - 32, H - 32);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#f3dcab'; ctx.font = 'bold 40px serif';
+    ctx.fillText(state.menuMode === 'fallen' ? 'YOU HAVE FALLEN' : 'PAUSED', W / 2, 76);
+    if (state.menuMode === 'fallen') {
+      ctx.font = '22px sans-serif'; ctx.fillStyle = '#e8d8b8';
+      ctx.fillText('Reached round ' + toRoman(game.round), W / 2, 122);
+      menuButtons = [
+        { id: 'again', label: 'Fight Again', y: 185, h: 66, main: true },
+        { id: 'exit', label: 'Exit VR', y: 275, h: 60 },
+      ];
+    } else {
+      const mvLabel = settings.vrMove === 'stick' ? 'Stick Only' : settings.vrMove === 'teleport' ? 'Teleport Only' : 'Stick + Teleport';
+      const tnLabel = settings.vrTurn === 'smooth' ? 'Smooth Turn' : 'Snap Turn (30°)';
+      const hdLabel = settings.vrHand === 'left' ? 'Left Hand' : 'Right Hand';
+      menuButtons = [
+        { id: 'resume', label: 'Resume', y: 108, h: 54, main: true },
+        { id: 'move', label: 'Move: ' + mvLabel, y: 174, h: 50 },
+        { id: 'turn', label: 'Turn: ' + tnLabel, y: 234, h: 50 },
+        { id: 'hand', label: 'Sword: ' + hdLabel, y: 294, h: 50 },
+        { id: 'restart', label: 'Restart', y: 356, h: 50 },
+        { id: 'exit', label: 'Exit VR', y: 416, h: 50 },
+      ];
+    }
+    menuButtons.forEach((b, i) => {
+      const hov = i === hoveredBtn;
+      ctx.fillStyle = b.main ? (hov ? '#f2d38a' : '#cfa052') : (hov ? '#4f3622' : '#2a1b12');
+      ctx.fillRect(64, b.y, W - 128, b.h);
+      ctx.strokeStyle = hov ? '#fff3d2' : 'rgba(217,180,106,0.75)'; ctx.lineWidth = hov ? 3 : 2;
+      ctx.strokeRect(64, b.y, W - 128, b.h);
+      ctx.fillStyle = b.main ? '#1c1006' : '#f3dcab'; ctx.font = 'bold 24px sans-serif';
+      ctx.fillText(b.label, W / 2, b.y + b.h * 0.62);
+    });
+    menuTex.needsUpdate = true;
+  }
+
+  function openMenu(mode = 'pause') {
+    state.menuOpen = true; state.menuMode = mode; hoveredBtn = -1; state.menuClickPending = null;
+    hideTeleport();
+    const cp = camWorldPos(vA);
+    camera.getWorldDirection(vB); vB.y = 0; if (vB.lengthSq() < 1e-4) vB.set(0, 0, -1); vB.normalize();
+    menuMesh.position.copy(cp).addScaledVector(vB, 1.8);
+    menuMesh.lookAt(cp.x, menuMesh.position.y, cp.z);
+    menuMesh.visible = true; drawMenu();
+    Music.duck(true);
+  }
+
+  function closeMenu() {
+    state.menuOpen = false; menuMesh.visible = false; laserLine.visible = false; laserDot.visible = false;
+    Music.duck(false);
+    state.hasPrevBlade = false;
+  }
+
+  function activateMenuBtn(id) {
+    if (id === 'resume') closeMenu();
+    else if (id === 'again' || id === 'restart') { closeMenu(); resetGame(); }
+    else if (id === 'move') {
+      const order = ['both', 'stick', 'teleport'];
+      settings.vrMove = order[(order.indexOf(settings.vrMove || 'both') + 1) % order.length];
+      saveSettings(); drawMenu();
+    } else if (id === 'turn') {
+      settings.vrTurn = settings.vrTurn === 'smooth' ? 'snap' : 'smooth';
+      saveSettings(); drawMenu();
+    } else if (id === 'hand') {
+      settings.vrHand = settings.vrHand === 'left' ? 'right' : 'left';
+      saveSettings(); state.hasPrevBlade = false; drawMenu();
+    } else if (id === 'exit') {
+      if (state.session) state.session.end?.().catch?.(() => {});
+      else simulateExit();
+    }
+  }
+
+  function updateMenuRay() {
+    const side = domHand();
+    getAimRay(side, vA, vB);
+    const n = vC.set(0, 0, 1).applyQuaternion(menuMesh.quaternion);
+    const denom = vB.dot(n);
+    let hit = null, idx = -1;
+    if (Math.abs(denom) > 1e-4) {
+      const t = vD.subVectors(menuMesh.position, vA).dot(n) / denom;
+      if (t > 0.1 && t < 8) {
+        vE.copy(vA).addScaledVector(vB, t);
+        const local = menuMesh.worldToLocal(vF.copy(vE));
+        if (Math.abs(local.x) <= 0.575 && Math.abs(local.y) <= 0.575) {
+          hit = vE;
+          const px = (local.x / 1.15 + 0.5) * 512;
+          const py = (0.5 - local.y / 1.15) * 512;
+          if (px >= 64 && px <= 448) idx = menuButtons.findIndex(b => py >= b.y && py <= b.y + b.h);
+        }
+      }
+    }
+    if (idx !== hoveredBtn) { hoveredBtn = idx; drawMenu(); }
+    laserPositions[0] = vA.x; laserPositions[1] = vA.y; laserPositions[2] = vA.z;
+    const end = hit || vD.copy(vA).addScaledVector(vB, 2.2);
+    laserPositions[3] = end.x; laserPositions[4] = end.y; laserPositions[5] = end.z;
+    laserGeo.attributes.position.needsUpdate = true;
+    laserLine.visible = true;
+    laserDot.visible = !!hit; if (hit) laserDot.position.copy(hit);
+    if (state.menuClickPending) {
+      state.menuClickPending = null;
+      if (hoveredBtn >= 0) activateMenuBtn(menuButtons[hoveredBtn].id);
+      else if (state.menuMode === 'fallen') activateMenuBtn('again');
+    }
+  }
+
+  function reset() {
+    state.hasPrevBlade = false; state.hitCd.clear(); state.lastHitDir.clear(); state.insideBeast.clear();
+    state.downDip = 0; state.swordSpeed = 0; state.peakSpeed = 0; state.moveVel.set(0, 0, 0);
+    hideTeleport();
+    for (const o of popPool) { o.active = false; o.sp.visible = false; }
+  }
+
+  // Sync roomscale HMD delta + move + turn + teleport
+  function update(rdt, xrFrame) {
+    state.tpCd = Math.max(0, state.tpCd - rdt);
+    state.blinkT = Math.max(0, state.blinkT - rdt);
+    state.whooshCd = Math.max(0, state.whooshCd - rdt);
+    for (const [e, t] of state.hitCd) { if (t - rdt <= 0) state.hitCd.delete(e); else state.hitCd.set(e, t - rdt); }
+
+    // Update hand tracking visuals & pinch hysteresis
+    for (const s of slots) { updateHandPinch(s); updateHandVisual(s); }
+
+    // Read controller buttons (edge-triggered)
+    const dom = slotBySide(domHand()), off = slotBySide(offHand());
+    const btnState = (s, idx) => { const b = s?.inputSource?.gamepad?.buttons?.[idx]; return !!b && (b.pressed || b.value > 0.5); };
+    const btnHit = (s, idx) => btnState(s, idx) && !s.prevBtns[idx];
+
+    if (btnHit(off, 4) || btnHit(dom, 5)) { // X or B toggles VR pause menu
+      if (state.menuOpen && state.menuMode === 'pause') closeMenu();
+      else if (!state.menuOpen && P.state !== 'dead') openMenu('pause');
+    }
+
+    if (state.menuOpen) {
+      if (btnHit(dom, 0) || btnHit(off, 0)) state.menuClickPending = domHand();
+      if (state.menuMode === 'fallen' && (btnHit(dom, 4) || btnHit(off, 4))) activateMenuBtn('again');
+      for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
+      updateSwordMount(rdt);
+      updateMenuRay();
+      return;
+    }
+
+    // Roomscale head delta (xrFrame viewerPose if available, else camera local position)
+    const refSpace = renderer.xr.getReferenceSpace?.();
+    const viewerPose = xrFrame && refSpace ? xrFrame.getViewerPose?.(refSpace) : null;
+    if (viewerPose) {
+      const p = viewerPose.transform.position;
+      vA.set(p.x, p.y, p.z);
+    } else {
+      vA.copy(camera.position);
+    }
+    if (!state.hasPrevHead) { prevHeadLocal.copy(vA); state.hasPrevHead = true; }
+    const dLx = vA.x - prevHeadLocal.x, dLz = vA.z - prevHeadLocal.z;
+    prevHeadLocal.copy(vA);
+    const cy = Math.cos(state.rigYaw), sy = Math.sin(state.rigYaw);
+    P.pos.x += dLx * cy + dLz * sy;
+    P.pos.z += -dLx * sy + dLz * cy;
+
+    // Facing & horizontal basis from HMD world direction
+    camera.getWorldDirection(headFwd);
+    headFwd.y = 0; if (headFwd.lengthSq() < 1e-4) headFwd.set(0, 0, -1); headFwd.normalize();
+    headRight.set(-headFwd.z, 0, headFwd.x).normalize();
+    P.yaw = Math.atan2(headFwd.x, headFwd.z);
+
+    // Thumbstick movement & turning
+    const offGP = off.inputSource?.gamepad, domGP = dom.inputSource?.gamepad;
+    const [lx, ly] = readStick(offGP);
+    const [rx, ry] = readStick(domGP);
+    const mode = settings.vrMove || 'both';
+    const allowStick = mode === 'both' || mode === 'stick';
+    const allowTp = mode === 'both' || mode === 'teleport';
+
+    state.moveVel.set(0, 0, 0);
+    if (allowStick && !isDown() && (lx || ly)) {
+      const sprint = btnState(off, 3) || Math.hypot(lx, ly) > 0.94;
+      const spd = P.drawn ? (sprint ? 5.2 : 3.6) : (sprint ? 6.2 : 4.2);
+      state.moveVel.addScaledVector(headFwd, -ly).addScaledVector(headRight, lx);
+      if (state.moveVel.length() > 1) state.moveVel.normalize();
+      state.moveVel.multiplyScalar(spd);
+      state.gaitAcc += rdt * spd;
+      if (state.gaitAcc > 1.7) { state.gaitAcc = 0; SFX.step(false); }
+    }
+
+    // Turning (dominant stick X; in teleport-only mode off-hand stick X also turns)
+    const turnX = Math.abs(rx) >= Math.abs(lx) || mode !== 'teleport' ? rx : lx;
+    if (settings.vrTurn === 'smooth') {
+      if (Math.abs(turnX) > 0) state.rigYaw -= turnX * 2.1 * rdt;
+    } else {
+      if (Math.abs(turnX) > 0.65 && dom.snapArmed) {
+        state.rigYaw -= Math.sign(turnX) * (Math.PI / 6);
+        dom.snapArmed = false; state.justMoved = true;
+      } else if (Math.abs(turnX) < 0.25) dom.snapArmed = true;
+    }
+
+    // Action buttons: Y draws/sheathes, A or off-hand grip steps back / gets up
+    if (btnHit(off, 5)) {
+      P.drawn = !P.drawn; (P.drawn ? SFX.draw : SFX.sheath)();
+      state.hasPrevBlade = false;
+    }
+    if ((btnHit(dom, 4) || btnHit(off, 1)) && !isDown()) {
+      if (P.st >= 18) {
+        P.st -= 18; P.stDelay = 0.6; P.iframes = Math.max(P.iframes, 0.28);
+        P.vel.copy(headFwd).multiplyScalar(-7.5); SFX.dodge(); dust(P.pos, 8, 0.35, 1);
+      } else winded();
+    } else if ((btnHit(dom, 4) || btnHit(off, 1)) && P.state === 'down' && P.t > 0.7) {
+      P.state = 'getup'; P.t = 0; SFX.dodge();
+    }
+
+    // Teleport aim / release
+    if (allowTp && P.state !== 'dead') {
+      const offAim = btnState(off, 0) || off.selectHeld || off.pinchHeld || (mode === 'teleport' && ly < -0.5);
+      const domAim = mode === 'both' && ry < -0.65;
+      const wantAim = offAim || domAim;
+      if (wantAim) {
+        state.tpAiming = true; state.tpByDom = !offAim && domAim;
+        getAimRay(state.tpByDom ? domHand() : offHand(), vE, vF);
+        computeTeleportArc(vE, vF);
+      } else if (state.tpAiming) {
+        commitTeleport();
+      }
+    } else if (state.tpAiming) hideTeleport();
+
+    // Sync rig to player world XZ immediately for controller & sword placement
+    syncRigTransform();
+    updateSwordMount(rdt);
+
+    for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
+  }
+
+  function syncRigTransform() {
+    const cy = Math.cos(state.rigYaw), sy = Math.sin(state.rigYaw);
+    const ox = prevHeadLocal.x * cy + prevHeadLocal.z * sy;
+    const oz = -prevHeadLocal.x * sy + prevHeadLocal.z * cy;
+    rig.position.set(P.pos.x - ox, groundH(P.pos.x, P.pos.z) + P.jy - state.downDip, P.pos.z - oz);
+    rig.rotation.y = state.rigYaw;
+    rig.updateMatrixWorld(true);
+  }
+
+  function updatePlayer(dt) {
+    P.iframes = Math.max(0, P.iframes - dt); P.stDelay -= dt;
+    P.comboT -= dt; if (P.comboT <= 0) P.combo = 0;
+    if (P.state === 'hurt') { P.t += dt; if (P.t > P.stunDur) P.state = 'idle'; }
+    else if (P.state === 'down') {
+      P.t += dt; P.iframes = Math.max(P.iframes, 0.5);
+      state.downDip = damp(state.downDip, 0.45, 8, dt);
+      if (P.t > 2.4) { P.state = 'getup'; P.t = 0; SFX.dodge(); }
+    } else if (P.state === 'getup') {
+      P.t += dt; state.downDip = damp(state.downDip, 0, 10, dt); P.iframes = Math.max(P.iframes, 0.3);
+      if (P.t > 0.5) { P.state = 'idle'; state.downDip = 0; }
+    } else if (P.state === 'dead') {
+      P.t += dt; state.downDip = damp(state.downDip, 0.55, 4, dt);
+    } else {
+      state.downDip = damp(state.downDip, 0, 10, dt);
+      if (P.stDelay <= 0) P.st = Math.min(P.maxSt, P.st + 32 * dt);
+    }
+    P.vel.x = damp(P.vel.x, state.moveVel.x, 10, dt);
+    P.vel.z = damp(P.vel.z, state.moveVel.z, 10, dt);
+    P.pos.addScaledVector(P.vel, dt);
+    const l = Math.hypot(P.pos.x, P.pos.z);
+    if (l > ARENA_R) { P.pos.x *= ARENA_R / l; P.pos.z *= ARENA_R / l; }
+    keepOut(P.pos, 0.3);
+    syncRigTransform();
+  }
+
+  // Swept blade collision + active physical parry after beast positions are updated
+  function postPhysics(dt, rdt) {
+    syncRigTransform();
+    if (!P.drawn || P.state === 'dead' || state.menuOpen) { state.hasPrevBlade = false; return; }
+    hero.swordBase.getWorldPosition(currBase);
+    hero.swordTip.getWorldPosition(currTip);
+    hero.swordMid.getWorldPosition(currMid);
+    if (!state.hasPrevBlade || state.justMoved) {
+      prevBase.copy(currBase); prevTip.copy(currTip); prevMid.copy(currMid);
+      state.hasPrevBlade = true; state.justMoved = false; state.swordSpeed = 0;
+      return;
+    }
+    const safeDt = Math.max(rdt, 1 / 180);
+    const tipDelta = vA.subVectors(currTip, prevTip);
+    const instSpeed = tipDelta.length() / safeDt;
+    if (instSpeed > 0.2) state.swingDir.copy(tipDelta).normalize();
+    if (instSpeed >= state.peakSpeed) { state.peakSpeed = instSpeed; state.peakT = 0.045; }
+    else if ((state.peakT -= rdt) <= 0) state.peakSpeed = instSpeed;
+    state.swordSpeed = state.peakSpeed;
+
+    if (state.swordSpeed > 2.0) trail.push(currBase, currTip, state.swordSpeed >= 5.5 ? 1.4 : 1);
+    if (state.swordSpeed > 3.2 && state.whooshCd <= 0) { SFX.swing(Math.min(5, P.combo)); state.whooshCd = 0.24; }
+
+    for (const e of beasts) {
+      if (e.dead || e.state === 'wait') continue;
+      e.rig.root.updateMatrixWorld(true);
+      const bodyP = e.rig.body.getWorldPosition(vB);
+      const headP = e.rig.head.getWorldPosition(vC);
+      const lowP = vD.set(e.pos.x, groundH(e.pos.x, e.pos.z) + 0.65 * e.s, e.pos.z);
+      const spheres = [
+        { p: bodyP, r: 0.72 * e.s + 0.045, part: 'body' },
+        { p: headP, r: 0.42 * e.s + 0.045, part: 'head' },
+        { p: lowP, r: 0.52 * e.s + 0.045, part: 'low' },
+      ];
+      let hit = null, hitPart = 'body';
+      for (const u of [0.25, 0.5, 0.75, 1.0]) {
+        sBase.lerpVectors(prevBase, currBase, u);
+        sTip.lerpVectors(prevTip, currTip, u);
+        for (const sp of spheres) {
+          if (segPointDistSq(sBase, sTip, sp.p, tmpClose) <= sp.r * sp.r) {
+            hit = tmpHit.copy(tmpClose); hitPart = sp.part; break;
+          }
+        }
+        if (hit) break;
+      }
+      if (!hit) { state.insideBeast.delete(e); continue; }
+
+      // Active physical parry when holding sword in path of peck/lunge
+      if ((e.state === 'peck' || e.state === 'lunge') && !e.hitDone && state.swordSpeed < 4.5 && (state.hitCd.get(e) || 0) <= 0) {
+        const heavy = e.state === 'lunge', cost = heavy ? 38 : 16;
+        const dir = vE.set(P.pos.x - e.pos.x, 0, P.pos.z - e.pos.z).normalize();
+        if (P.st >= cost) {
+          P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(hit, 18); impact(hit, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]);
+          squash(e, 0.12); hitStop = heavy ? 0.12 : 0.08; popText3D(hit, 'PARRY', 'block');
+          haptic(domHand(), heavy ? 0.9 : 0.55, heavy ? 140 : 80);
+          e.onBlocked(heavy); e.hitDone = true; state.hitCd.set(e, 0.35);
+          continue;
+        }
+      }
+
+      // Offensive slash hit with anti-wiggle cooldown & reversal check
+      if (state.swordSpeed < 2.2) continue;
+      if ((state.hitCd.get(e) || 0) > 0) continue;
+      if (state.insideBeast.has(e)) {
+        const prevDir = state.lastHitDir.get(e);
+        if (prevDir && prevDir.dot(state.swingDir) > 0.5) continue;
+      }
+      state.insideBeast.add(e);
+      state.hitCd.set(e, 0.26);
+      state.lastHitDir.set(e, (state.lastHitDir.get(e) || new V3()).copy(state.swingDir));
+      if (e.iframes > 0) { SFX.whiff(); continue; }
+
+      const dx = e.pos.x - P.pos.x, dz = e.pos.z - P.pos.z, d = Math.hypot(dx, dz) || 1e-3;
+      const bf = e.forward(), flank = -(bf.x * dx + bf.z * dz) / d < -0.35;
+      const heavy = state.swordSpeed >= 5.5, headshot = hitPart === 'head';
+      const cost = heavy ? 12 : 7;
+      let mult = 1;
+      if (P.st >= 4) { P.st = Math.max(0, P.st - cost); P.stDelay = 0.55; }
+      else { mult = 0.4; winded(); haptic(domHand(), 0.25, 45); }
+      const speedFactor = clamp(state.swordSpeed / 4.2, 0.7, 1.85);
+      const dmg = Math.max(1, Math.round(18 * speedFactor * mult * (heavy ? 1.25 : 1) * (flank ? 1.35 : 1) * (headshot ? 1.2 : 1) * rand(0.92, 1.08)));
+      P.combo++; P.comboT = 2.4;
+      if (flank) popText3D(e.pos.clone().add(new V3(0, 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
+      else if (headshot && heavy) popText3D(e.pos.clone().add(new V3(0, 2.0 * e.s, 0)), 'HEADSTRIKE', 'timing');
+      e.takeHit(dmg, new V3(dx / d, 0, dz / d), heavy, flank);
+      haptic(domHand(), heavy ? 0.95 : 0.45, heavy ? 110 : 55);
+    }
+
+    prevBase.copy(currBase); prevTip.copy(currTip); prevMid.copy(currMid);
+  }
+
+  function isGuardingToward(e) {
+    if (!xrActive || !P.drawn || isDown() || state.menuOpen) return false;
+    const hmd = camWorldPos(vA);
+    hero.swordMid.getWorldPosition(vB);
+    hero.swordBase.getWorldPosition(vC);
+    hero.swordTip.getWorldPosition(vD);
+    if (vD.y <= vC.y - 0.35) return false;
+    const g = groundH(P.pos.x, P.pos.z);
+    if (vB.y < g + 0.75 || vB.y > g + 2.0) return false;
+    const d = Math.hypot(vB.x - hmd.x, vB.z - hmd.z);
+    if (d < 0.2 || d > 1.05) return false;
+    const toBlade = Math.atan2(vB.x - hmd.x, vB.z - hmd.z);
+    const toFoe = yawTo(hmd, e.pos);
+    return Math.abs(angWrap(toBlade - toFoe)) < 1.15;
+  }
+
+  function updateHUD(dt) {
+    // Wrist HUD anchored to off-hand
+    const off = slotBySide(offHand());
+    const offJoints = off.fakeJoints || (off.isHand ? off.hand?.joints : null);
+    if (jointPos(offJoints?.['wrist'], hudPos)) wristHUD.position.copy(hudPos).add(vB.set(0, 0.08, 0));
+    else { readPose(off.grip, hudPos, hudQ); wristHUD.position.copy(hudPos).add(vB.set(0, 0.08, 0)); }
+    wristHUD.lookAt(camWorldPos(vA));
+    wristHUD.visible = !state.menuOpen;
+    if ((state.wristT -= dt) <= 0) {
+      state.wristT = 0.066;
+      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${game.round}|${P.combo}|${settings.vrMove}|${P.drawn}`;
+      if (key !== state.wristKey) { state.wristKey = key; drawWristHUD(); }
+    }
+
+    // Floating beast HP bar
+    const tgt = shownFoe();
+    if (tgt && game.state !== 'title' && !state.menuOpen) {
+      foeBar.visible = true;
+      foeBar.position.set(tgt.pos.x, groundH(tgt.pos.x, tgt.pos.z) + 2.5 * tgt.s, tgt.pos.z);
+      const fk = `${tgt.name}|${Math.round(tgt.hp)}|${Math.round(tgt.ghostHp)}|${beasts.filter(e => !e.dead).length}`;
+      if (fk !== state.foeKey) { state.foeKey = fk; drawFoeBar(tgt); }
+    } else foeBar.visible = false;
+
+    // 3D Banner
+    if (state.bannerT > 0) {
+      state.bannerT -= dt;
+      const cp = camWorldPos(vA); camera.getWorldDirection(vB); vB.y = 0; if (vB.lengthSq() < 1e-4) vB.set(0, 0, -1); vB.normalize();
+      banMesh.position.copy(cp).addScaledVector(vB, 3.2); banMesh.position.y = cp.y + 0.35;
+      banMesh.lookAt(cp.x, banMesh.position.y, cp.z);
+      banMat.opacity = clamp(state.bannerT / Math.min(0.6, state.bannerDur), 0, 1);
+      if (state.bannerT <= 0) banMesh.visible = false;
+    }
+
+    // 3D Popup sprites
+    for (const o of popPool) {
+      if (!o.active) continue;
+      o.t += dt; o.pos.y += dt * 0.85;
+      o.sp.position.copy(o.pos);
+      o.mat.opacity = Math.max(0, 1 - Math.max(0, o.t - 0.45) / 0.5);
+      const sc = o.t < 0.1 ? 1.4 - o.t * 4 : 1;
+      o.sp.scale.set(0.8 * sc, 0.2 * sc, 1);
+      if (o.t > 0.95) { o.active = false; o.sp.visible = false; }
+    }
+
+    // Camera-attached damage vignette & teleport blink
+    vignetteA = Math.max(0, vignetteA - dt * 2.5);
+    const low = P.hp / P.maxHp < 0.3 && P.state !== 'dead' ? 0.25 + Math.sin(time * 5) * 0.1 : 0;
+    vigMat.uniforms.uDmg.value = Math.max(vignetteA, low);
+    vigMat.uniforms.uBlink.value = state.blinkT > 0 ? clamp(state.blinkT / 0.11, 0, 1) : 0;
+    vigQuad.visible = vigMat.uniforms.uDmg.value > 0.01 || vigMat.uniforms.uBlink.value > 0.01;
+  }
+
+  function onSessionStart(session = null) {
+    xrActive = true; state.active = true; state.session = session; state.menuOpen = false;
+    sortedFor = -1;
+    if (paused) { paused = false; $('pause').classList.add('hidden'); }
+    if (game.state === 'title' || game.state === 'dead') { $('overlay').classList.add('hidden'); resetGame(); }
+    P.drawn = true;
+    hero.root.visible = false;
+    rig.visible = true;
+    state.rigYaw = angWrap(P.yaw - Math.PI);
+    state.hasPrevHead = false; state.hasPrevBlade = false;
+    state.hitCd.clear(); state.lastHitDir.clear(); state.insideBeast.clear();
+    rig.add(camera);
+    camera.position.set(0, 1.6, 0);
+    camera.quaternion.identity();
+    camera.add(vigQuad);
+    swordPivot.add(hero.sword); hero.sword.position.set(0, 0, 0); hero.sword.quaternion.identity();
+    swordMount.visible = true;
+    // Place default controller grip pose forward-right so sword starts in front of player even without tracked input
+    const dom = slotBySide(domHand()), off = slotBySide(offHand());
+    dom.handedness = domHand(); off.handedness = offHand();
+    dom.grip.position.set(domHand() === 'right' ? 0.28 : -0.28, 1.15, -0.35);
+    off.grip.position.set(offHand() === 'right' ? 0.28 : -0.28, 1.1, -0.3);
+    dom.ctrl.position.set(domHand() === 'right' ? 0.28 : -0.28, 1.15, -0.35);
+    off.ctrl.position.set(offHand() === 'right' ? 0.28 : -0.28, 1.1, -0.3);
+    dom.ctrl.quaternion.setFromAxisAngle(new V3(1, 0, 0), 0.35);
+    off.ctrl.quaternion.setFromAxisAngle(new V3(1, 0, 0), 0.35);
+    dom.grip.updateMatrix(); off.grip.updateMatrix();
+    dom.ctrl.updateMatrix(); off.ctrl.updateMatrix();
+    syncRigTransform();
+    sortLayers();
+    Music.duck(false);
+    initAudio();
+  }
+
+  function onSessionEnd() {
+    xrActive = false; state.active = false; state.session = null; state.menuOpen = false;
+    sortedFor = -1;
+    closeMenu(); hideTeleport();
+    rig.visible = false; swordMount.visible = false;
+    wristHUD.visible = false; foeBar.visible = false; banMesh.visible = false;
+    vigQuad.visible = false; laserLine.visible = false; laserDot.visible = false;
+    for (const o of popPool) { o.active = false; o.sp.visible = false; }
+    camera.remove(vigQuad);
+    rig.remove(camera);
+    hero.root.visible = true;
+    setSwordInHand(P.drawn, false);
+    camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
+    renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
+    sortLayers();
+    if (canPause()) pauseGame();
+  }
+
+  async function enter() {
+    initAudio();
+    if (!navigator.xr) return;
+    try {
+      const session = await navigator.xr.requestSession('immersive-vr', {
+        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+      });
+      renderer.xr.setFramebufferScaleFactor?.(0.9);
+      renderer.xr.setFoveation?.(1);
+      session.addEventListener('end', onSessionEnd);
+      await renderer.xr.setSession(session);
+      onSessionStart(session);
+    } catch (e) { console.warn('VR session failed to start', e); }
+  }
+
+  async function checkSupport() {
+    const force = new URLSearchParams(location.search).has('vr');
+    let ok = force;
+    if (!ok && navigator.xr?.isSessionSupported) {
+      try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (e) { ok = false; }
+    }
+    document.body.classList.toggle('vr-ready', !!ok);
+    for (const id of ['vrBtn', 'pauseVrBtn']) $(id)?.classList.toggle('hidden', !ok);
+  }
+  $('vrBtn')?.addEventListener('click', enter);
+  $('pauseVrBtn')?.addEventListener('click', enter);
+  navigator.xr?.addEventListener?.('devicechange', checkSupport);
+
+  // Deterministic simulation helpers for automated verification without Quest hardware
+  function simulateEnter() { onSessionStart(null); }
+  function simulateExit() { onSessionEnd(); }
+  function simulateHandPose(side, joints) {
+    const s = slotBySide(side);
+    s.handedness = side; s.isHand = true; s.fakeJoints = joints;
+    updateHandVisual(s);
+    updateSwordMount(1 / 60);
+    return { pos: swordMount.position.clone(), quat: swordMount.quaternion.clone() };
+  }
+  function simulateSwordSwipe(fromPos, toPos, duration = 0.12, steps = 6) {
+    const dom = slotBySide(domHand());
+    dom.isHand = false; dom.fakeJoints = null; dom.hasHandPose = false;
+    state.hasPrevBlade = false; state.justMoved = false;
+    const dt = duration / steps;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      vA.lerpVectors(fromPos, toPos, t);
+      rig.worldToLocal(vA);
+      dom.grip.position.copy(vA);
+      dom.grip.quaternion.identity();
+      dom.grip.updateMatrix();
+      updateSwordMount(dt);
+      postPhysics(dt, dt);
+    }
+  }
+  function simulateStick(lx, ly, duration = 0.5, rx = 0, ry = 0) {
+    const off = slotBySide(offHand()), dom = slotBySide(domHand());
+    off.inputSource = { handedness: offHand(), gamepad: { axes: [0, 0, lx, ly], buttons: [] } };
+    dom.inputSource = { handedness: domHand(), gamepad: { axes: [0, 0, rx, ry], buttons: [] } };
+    const steps = Math.max(1, Math.round(duration * 60));
+    for (let i = 0; i < steps; i++) { tick(1 / 60); pressed.clear(); }
+    off.inputSource = null; dom.inputSource = null; state.moveVel.set(0, 0, 0);
+  }
+  function simulateTeleportAim(origin, dir) {
+    state.tpAiming = true;
+    return computeTeleportArc(origin, dir);
+  }
+  function simulateTeleportCommit() { return commitTeleport(); }
+  function simulateParryCheck(e) { return isGuardingToward(e); }
+
+  return {
+    rig, swordMount, swordPivot, slots, state,
+    get active() { return state.active; },
+    get menuOpen() { return state.menuOpen; },
+    get rigYaw() { return state.rigYaw; },
+    set rigYaw(v) { state.rigYaw = v; },
+    domHand, offHand, haptic, update, updatePlayer, postPhysics, updateHUD,
+    isGuardingToward, popText: popText3D, showBanner, openMenu, closeMenu,
+    refreshMenu: () => { if (state.menuOpen) drawMenu(); },
+    reset, enter, checkSupport,
+    simulateEnter, simulateExit, simulateHandPose, simulateSwordSwipe,
+    simulateStick, simulateTeleportAim, simulateTeleportCommit, simulateParryCheck,
+    computeTeleportArc, computeHandSwordPose,
+    get tpLine() { return tpLine; }, get tpRing() { return tpRing; },
+  };
+});
+
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
 window.__game = { Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
-  P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE,
+  P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE, vr,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
   press(code) { pressed.add(code); }, Daylight, adapt: s => adaptResolution(s), get pixelRatio() { return pixelRatio; }, setHour: h => { Daylight.setHour(h); },
@@ -5107,8 +6240,9 @@ async function preload() {
   loadTo(100); $('loadStep').textContent = 'Ready';
   $('loading').classList.add('hidden');
   showOverlay('title');
+  vr.checkSupport();
   last = performance.now();
-  requestAnimationFrame(loop);
+  renderer.setAnimationLoop(loop);
   if (new URLSearchParams(location.search).has('auto')) begin();
 }
 preload().catch(e => { console.error(e); window.loadFailed?.('The game hit a problem while starting. Try again.'); });

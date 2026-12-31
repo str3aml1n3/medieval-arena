@@ -82,6 +82,8 @@ In both:
 
 **Held sideways**, touch controls appear: a joystick under your left thumb and a look-pad for your right (drag to look, flick to switch beast), plus STRIKE, PARRY, STEP, DRAW, LOCK and pause buttons. The game goes full screen when you enter the arena. Resolution adapts to the frame rate on every device, so slower phones and laptops stay smooth.
 
+**In VR (Oculus Quest 2 / WebXR):** open the page in the Meta Quest Browser and press **Enter VR** on the title or pause screen (supports both Touch controllers and optical hand tracking). Swing the sword hand physically to slash — fast swings land heavy blows, back cuts stagger and deal bonus damage, and raising the blade in front of you parries incoming pecks and charges. Move with the off-hand thumbstick (click to run), hold the off-hand trigger or pinch to aim a parabolic teleport arc and release to teleport, and use the dominant stick to snap or smooth turn (or push forward to teleport in *Stick + Teleport* mode). Press **X** / **B** for the 3D VR pause and settings menu (to switch between *Stick + Teleport*, *Thumbstick only*, *Teleport only*, turning mode, and sword hand), **Y** to draw or sheathe, and **A** or off-hand grip to step back or get up.
+
 Click the game to capture the mouse for turning and camera pitch; pull the mouse up past level to drop the camera low and look up into the sky. The mouse wheel zooms.
 
 ## Development

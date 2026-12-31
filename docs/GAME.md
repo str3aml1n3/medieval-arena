@@ -167,6 +167,13 @@ fight. A hidden tab suspends the AudioContext.
 ## Settings (the Settings sheet, saved in `localStorage` as `arena-settings`)
 Music and sound volume, mouse sensitivity, brightness (tone-mapping exposure), weather, and lock-on.
 
+## VR (WebXR / Oculus Quest 2)
+`vr` (created inside `unseeded(...)` in `game.js`) manages WebXR sessions using `local-floor` reference space and `renderer.setAnimationLoop(loop)`. Entering VR hides the third-person hero, moves `camera` and `hero.sword` into `vr.rig`, puts all scene objects on layer 0 for stereo rendering (skipping the depth pre-pass and monocular light shafts), and switches HUD/popups/banners/menus to diegetic 3D canvas quads and sprites.
+
+- **Controllers & hand tracking:** Touch controllers render procedural gauntlets on `controllerGrip`; optical hand tracking renders 25 joint spheres, bones, wrist bracer, and palm plate from `hand.joints`. The sword attaches to the controller grip basis or a smoothed palm-anchored basis computed from `wrist`, `index-finger-metacarpal`, `middle-finger-metacarpal`, and `pinky-finger-metacarpal`.
+- **Swept collision & physical parry:** `vr.postPhysics` runs a 4-substep segment-vs-sphere sweep between the previous and current blade poses against each living beast's body, head, and lower torso. Damage scales with peak tip speed, flank hits, and headstrikes, with an anti-wiggle cooldown/reversal check. Holding the blade in front of an incoming peck/lunge parries it actively or passively via `vr.isGuardingToward(e)`.
+- **Locomotion:** roomscale HMD deltas, off-hand thumbstick movement (`vrMove`: `both` | `stick` | `teleport`), snap (30°) or smooth turning (`vrTurn`), and a 24-step parabolic teleport arc with arena/obstacle/beast validation and a brief comfort blink.
+
 ## Debug hooks
 | Hook | Effect |
 |---|---|

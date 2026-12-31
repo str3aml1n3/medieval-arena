@@ -196,6 +196,10 @@
   body.touch .k-desk { display:none !important; }
   body:not(.ctl-gothic) .k-gothic, body.ctl-gothic .k-classic { display:none !important; }
   .k-pad { display:none !important; }
+  .k-vr { display:none !important; }
+  body.vr-ready .k-vr { display:grid !important; }
+  .k-vr-h { display:none; margin:16px 0 4px; font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--gold); }
+  body.vr-ready .k-vr-h { display:block; }
   body.pad:not(.touch) .k-pad { display:grid !important; }
   body.pad:not(.touch) .k-desk { display:none !important; }
   body.pad:not(.touch) p.k-pad, body.portrait p.k-portrait { display:block !important; }
@@ -330,6 +334,7 @@
     <p id="titleBest" class="best"></p></div>
     <div class="acts">
       <button class="btn main" id="startBtn">Enter the arena</button>
+      <button class="btn hidden" id="vrBtn">Enter VR</button>
       <div class="pair"><button class="btn" data-sheet="controls">Controls</button><button class="btn" data-sheet="game">Settings</button></div>
     </div>
     <p class="quick k-desk k-classic"><span><b>Click</b> strike</span><span><b>Right click</b> parry</span><span><b>Space</b> step back</span></p>
@@ -354,6 +359,7 @@
     <div class="head"><h2>Paused</h2><p class="lead" id="pauseRound"></p></div>
     <div class="acts">
       <button class="btn main" id="resumeBtn">Resume</button>
+      <button class="btn hidden" id="pauseVrBtn">Enter VR</button>
       <div class="pair"><button class="btn" data-sheet="controls">Controls</button><button class="btn" data-sheet="game">Settings</button></div>
       <div class="pair"><button class="btn" id="restartBtn" data-sure="Restart now?">Restart</button><button class="btn" data-quit data-sure="Leave the fight?">Main menu</button></div>
     </div>
@@ -420,6 +426,16 @@
         <span>Swipe ↓</span><span>step back · get up</span>
         <span>⇄</span><span>next beast</span>
       </div>
+      <div class="k-vr-h">Quest 2 / VR</div>
+      <div class="keys k-vr">
+        <span>Sword hand</span><span>swing to slash (fast = heavy) · raise blade to parry</span>
+        <span>Off-hand stick</span><span>move smoothly (click to run)</span>
+        <span>Off-hand trigger / pinch</span><span>hold to aim teleport arc · release to teleport</span>
+        <span>Dominant stick</span><span>snap or smooth turn · push forward to teleport (in Both mode)</span>
+        <span>X / B button</span><span>VR pause &amp; settings menu</span>
+        <span>A button / off-hand grip</span><span>step back / get up</span>
+        <span>Y button</span><span>draw / sheathe sword</span>
+      </div>
     
     </div>
     <div id="pg-game" role="tabpanel" aria-labelledby="tab-game">
@@ -427,6 +443,9 @@
       <label class="row"><span>Camera shake</span><input type="range" id="optShake" min="0" max="1" step="0.05"><output></output></label>
       <label class="row"><span>Weather</span><select id="optWeather"><option value="dynamic">Changing</option><option value="clear">Always dry</option><option value="rain">Always raining</option></select></label>
       <label class="row sw k-lock"><span>Lock-on<small>Keeps you facing the nearest beast while your sword is out</small></span><input type="checkbox" id="optLock"></label>
+      <label class="row"><span>VR movement</span><select id="optVrMove"><option value="both">Stick + Teleport</option><option value="stick">Thumbstick only</option><option value="teleport">Teleport only</option></select></label>
+      <label class="row"><span>VR turning</span><select id="optVrTurn"><option value="snap">Snap turn (30°)</option><option value="smooth">Smooth turn</option></select></label>
+      <label class="row"><span>VR sword hand</span><select id="optVrHand"><option value="right">Right hand</option><option value="left">Left hand</option></select></label>
     </div>
     <div id="pg-sound" role="tabpanel" aria-labelledby="tab-sound">
       <label class="row"><span>Music</span><input type="range" id="optMusic" min="0" max="1" step="0.05"><output></output></label>
