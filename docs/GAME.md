@@ -1,6 +1,6 @@
 # Game architecture
 
-Everything runs from one ES module, `game.js`, on three.js 0.160 (loaded from unpkg through the import map in
+Everything runs from one ES module, `game.js` (plus `net.js` for co-op), on three.js 0.160 (loaded from unpkg through the import map in
 `index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb` and their textures (`textures/hero-*.jpg`, `textures/thornbeak-*.jpg`),
 plus the music samples streamed from midi-js-soundfonts. Everything else (geometry, textures, sounds) is generated at
 runtime. If a model fails to load, the game falls back to its primitive version.
@@ -163,6 +163,18 @@ There are **three music themes**. *Day* is the calm D-minor piece. *Night* is em
 All sound effects are synthesized (`nz` filtered noise, `tn` tones, `voice` formant synthesis for the hero's cries).
 `nz` can pan. The score is MIDI note data played on sampled General MIDI instruments, and its intensity follows the
 fight. A hidden tab suspends the AudioContext.
+
+## Co-op (`net.js`)
+Up to four players fight the same beasts, browser to browser over WebRTC. [PeerJS](https://peerjs.com) (`vendor/peerjs.min.js`, loaded only when a room is opened or joined) introduces them through its public meeting server; after that the game's data goes directly between them, or through PeerJS's relay where a network allows nothing else. The room's five letters are the host's PeerJS id, and `?join=ABCDE` fills them in.
+
+- **Who decides what:** the host runs the enemies and the rounds. Each player runs his own hero, so moving, striking, parrying and dodging never wait for the network. A guest's blow is felt at once and counted by the host; a beast's blow is judged by the game of whoever it hits, at the moment he sees it land.
+- **Playback:** states go out 30 times a second and are played back 50 to 300 ms late, by how steady the connection is (`Timeline`). Events (rounds, blows, sounds) wait for their moment on the same clock.
+- **Players:** `P.char` and the turn of every joint in `rig.j`, so a new pose, animation or character needs nothing here. A new character is an entry in `CHARACTERS` whose `build()` returns a fresh rig. The sword, `rig.shield` and whatever is in `rig.netParts` are copied with their place, parent joint and visibility. A player in VR sends his head and what he holds; his knees, legs and arms are worked out from those (`poseVR`, `reach`).
+- **Enemies:** make them with `spawnEnemy(type, ...numbers or strings)`, with the class in `ENEMIES`. All plain fields (numbers, strings, booleans, `Vector3`) are copied to the guests, where only `animate` runs, so keep everything `animate` needs in such fields. Fields that `animate` changes itself stay local. Names that start with `_` are never sent.
+- **Inside `update()`** of an enemy, `P` is whichever player it is after (`net.asPlayer`), and `hitPlayer` reaches that player. For a blow that can catch several, put the check in `eachPlayer(() => { ... })`.
+- **Projectiles and spells:** `const shoot = net.share('arrow', fn)` runs `fn` here and with the same plain arguments on every other screen. `net.remote` is true there, so that only the shooter deals damage.
+- **Balance:** each companion gives every beast 55 % more health, and one more may attack at a time. The fallen get up when the round is won; the fight is lost when all are down. Menus don't pause it, and the host's game keeps running in a hidden tab.
+- **Testing:** run a meeting server with the npm package `peer` and open `?peer=localhost:9000` in two windows.
 
 ## Settings (the Settings sheet, saved in `localStorage` as `arena-settings`)
 Music and sound volume, mouse sensitivity, brightness (tone-mapping exposure), weather, and lock-on.
