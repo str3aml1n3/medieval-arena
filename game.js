@@ -1653,8 +1653,12 @@ class GpuParticles {
     m.onBeforeRender = () => { this.lo = Infinity; this.hi = -1; }; // what was new has just been uploaded
   }
   emit(p, v, c, size, life, grav = -9.8, drag = 0.5, grow = 0, a = 1, stretch = 0, shape = 0) {
-    const i = this.i, D = this.data; this.i = (i + 1) % this.max;
-    D.set([p.x, p.y, p.z, this.t, v.x, v.y, v.z, life, c[0], c[1], c[2], a, size, grow, grav, drag, stretch, shape, groundH(p.x, p.z) + 0.03, 0], i * this.S);
+    const i = this.i, D = this.data, o = i * this.S; this.i = (i + 1) % this.max;
+    D[o] = p.x; D[o + 1] = p.y; D[o + 2] = p.z; D[o + 3] = this.t;
+    D[o + 4] = v.x; D[o + 5] = v.y; D[o + 6] = v.z; D[o + 7] = life;
+    D[o + 8] = c[0]; D[o + 9] = c[1]; D[o + 10] = c[2]; D[o + 11] = a;
+    D[o + 12] = size; D[o + 13] = grow; D[o + 14] = grav; D[o + 15] = drag;
+    D[o + 16] = stretch; D[o + 17] = shape; D[o + 18] = groundH(p.x, p.z) + 0.03; D[o + 19] = 0;
     this.until = Math.max(this.until, this.t + life);
     this.lo = Math.min(this.lo, i); this.hi = Math.max(this.hi, i);
     this.buf.clearUpdateRanges(); this.buf.addUpdateRange(this.lo * this.S, (this.hi - this.lo + 1) * this.S); this.buf.needsUpdate = true;
@@ -1996,12 +2000,41 @@ const Weather = (() => {
   const smooth = x => x * x * (3 - 2 * x);
   // surfaces that get wet: [material, dry roughness]
   const wetMats = [stoneM, logMat, darkWood, darkWoodI].map(m => [m, m.roughness, m.color.clone()]); // the ground has its own, patchy wetness (wetGround)
-  let bakedOC = 0, bakedDay = 1, bakedDusk = 0;
+  let bakedOC = 0, bakedDay = 1, bakedDusk = 0, lastWet = -1;
   const N = TOUCH ? 700 : 1500, BOX = [30, 18, 30], FALL = 14, WIND = [2.4, 1.0], LEN = 0.6;
-  const pos = new Float32Array(N * 6), seed = new Float32Array(N * 3);
-  for (let i = 0; i < seed.length; i++) seed[i] = Math.random();
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const mat = new THREE.LineBasicMaterial({ color: 0xb2bcc4, transparent: true, opacity: 0, depthWrite: false });
+  const SPLASH_COL = [0.62, 0.64, 0.66];
+  // Static GPU rain geometry: each drop is 2 vertices sharing the same random seed, animated in the vertex shader
+  const seeds = new Float32Array(N * 6), ends = new Float32Array(N * 2);
+  for (let i = 0; i < N; i++) {
+    const sx = Math.random(), sy = Math.random(), sz = Math.random(), o = i * 6;
+    seeds[o] = seeds[o + 3] = sx; seeds[o + 1] = seeds[o + 4] = sy; seeds[o + 2] = seeds[o + 5] = sz;
+    ends[i * 2] = 0; ends[i * 2 + 1] = 1;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
+  geo.setAttribute('aEnd', new THREE.BufferAttribute(ends, 1));
+  const rainU = { uCam: { value: new V3() }, uTime: { value: 0 }, uOpacity: { value: 0 }, uColor: { value: new THREE.Color(0xb2bcc4) } };
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: rainU,
+    vertexShader: `attribute float aEnd; uniform vec3 uCam; uniform float uTime;
+      void main() {
+        const vec3 BOX = vec3(${BOX[0].toFixed(1)}, ${BOX[1].toFixed(1)}, ${BOX[2].toFixed(1)});
+        const float FALL = ${FALL.toFixed(1)}, LEN = ${LEN.toFixed(2)};
+        const vec2 WIND = vec2(${WIND[0].toFixed(2)}, ${WIND[1].toFixed(2)});
+        float y = mod(position.y * BOX.y - mod(uTime * FALL, BOX.y), BOX.y);
+        float fallen = BOX.y - y;
+        vec2 xz = uCam.xz + mod(position.xz * BOX.xz + fallen * (WIND / FALL) - uCam.xz, BOX.xz) - BOX.xz * 0.5;
+        vec3 p = vec3(xz.x, uCam.y - 7.0 + y, xz.y);
+        p += vec3(-WIND.x / FALL * LEN, LEN, -WIND.y / FALL * LEN) * aEnd;
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uOpacity;
+      void main() {
+        gl_FragColor = vec4(uColor, uOpacity);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
   const lines = new THREE.LineSegments(geo, mat); lines.frustumCulled = false; lines.visible = false; scene.add(lines);
   let hiss = null, patter = null, splashAcc = 0;
   function initAudio() { // two noise beds: the hiss of the drops in the air, and a duller patter on sand and wood
@@ -2032,37 +2065,33 @@ const Weather = (() => {
     const D = Daylight.st;
     scene.fog.color.lerpColors(D.fog, D.fogWet, c); scene.fog.density = FOG_D * (1 + 0.9 * c);
     rimK.value = D.rim * (1 + 0.35 * c); sun.intensity = D.sunI * (1 - 0.62 * c); coldFill.intensity = D.fillI * (1 - 0.35 * c); hemi.intensity = D.hemiI * (1 + 0.15 * c);
-    for (const [m, r, c] of wetMats) { m.roughness = r * (1 - 0.3 * w); m.color.copy(c).multiplyScalar(1 - 0.22 * w); } // darker from its own colour (it used to reset the dark wood's tint to white)
-    groundWet.value = w;
+    if (Math.abs(w - lastWet) > 1e-4) {
+      lastWet = w;
+      for (const [m, r, c] of wetMats) { m.roughness = r * (1 - 0.3 * w); m.color.copy(c).multiplyScalar(1 - 0.22 * w); } // darker from its own colour (it used to reset the dark wood's tint to white)
+      groundWet.value = w;
+    }
     // re-take the sky reflection when the clouds or the time of day have changed enough
     // (it takes a frame or two, so never in the middle of a charge)
-    if (!beasts.some(e => e.state === 'lungeWind' || e.state === 'lunge')) if (Math.abs(c - bakedOC) > 0.2 || (c !== bakedOC && (c === 0 || c === 1)) || Math.abs(D.day - bakedDay) > 0.08 || Math.abs(D.dusk - bakedDusk) > 0.15) {
+    const ocStep = (TOUCH || xrActive) ? 0.35 : 0.2;
+    if (!beasts.some(e => e.state === 'lungeWind' || e.state === 'lunge')) if (Math.abs(c - bakedOC) > ocStep || (c !== bakedOC && (c === 0 || c === 1)) || Math.abs(D.day - bakedDay) > 0.08 || Math.abs(D.dusk - bakedDusk) > 0.15) {
       bakedOC = c; bakedDay = D.day; bakedDusk = D.dusk; rebakeEnv();
     }
-    // rain streaks: each drop loops through a box that moves with the camera, slanted by the wind
+    // rain streaks: animated entirely in the vertex shader with zero CPU loop or buffer upload
     const r = wx.rain;
     lines.visible = r > 0.01;
     if (lines.visible) {
-      mat.opacity = 0.42 * r;
-      const cp = camWorldPos(tmpV), n = Math.floor(N * r);
-      for (let i = 0; i < N; i++) {
-        const o = i * 6, s3 = i * 3;
-        if (i >= n) { pos.fill(0, o, o + 6); continue; }
-        const y = ((seed[s3 + 1] * BOX[1] - time * FALL) % BOX[1] + BOX[1]) % BOX[1], fallen = BOX[1] - y;
-        const x = cp.x + ((seed[s3] * BOX[0] + fallen * WIND[0] / FALL - cp.x) % BOX[0] + BOX[0]) % BOX[0] - BOX[0] / 2;
-        const z = cp.z + ((seed[s3 + 2] * BOX[2] + fallen * WIND[1] / FALL - cp.z) % BOX[2] + BOX[2]) % BOX[2] - BOX[2] / 2;
-        const yy = cp.y - 7 + y;
-        pos[o] = x; pos[o + 1] = yy; pos[o + 2] = z;
-        pos[o + 3] = x - WIND[0] / FALL * LEN; pos[o + 4] = yy + LEN; pos[o + 5] = z - WIND[1] / FALL * LEN;
-      }
-      geo.attributes.position.needsUpdate = true;
-      // little splashes in the sand around the hero
-      splashAcc += dt * 140 * r;
+      rainU.uOpacity.value = 0.42 * r;
+      rainU.uTime.value = time;
+      camWorldPos(rainU.uCam.value);
+      const maxDrops = xrActive ? Math.min(N, 700) : N;
+      geo.setDrawRange(0, Math.floor(maxDrops * r) * 2);
+      // little splashes in the sand around the hero (GPU particles: no CPU per-particle update or full-buffer upload)
+      splashAcc = Math.min(splashAcc + dt * (TOUCH || xrActive ? 65 : 100) * r, 6);
       while (splashAcc > 1) {
         splashAcc--;
         const a = rand(0, 6.28), d = Math.sqrt(Math.random()) * 10, x = P.pos.x + Math.sin(a) * d, z = P.pos.z + Math.cos(a) * d;
-        if (Math.hypot(x, z) > ARENA_R) continue;
-        fxNorm.emit(tmpV2.set(x, groundH(x, z) + 0.03, z), tmpV.set(rand(-0.4, 0.4), rand(0.6, 1.3), rand(-0.4, 0.4)), [0.62, 0.64, 0.66], rand(0.03, 0.05), rand(0.15, 0.28), -9, 0.5, 0, 0.55);
+        if (x * x + z * z > ARENA_R * ARENA_R) continue;
+        fxDust.emit(tmpV2.set(x, groundH(x, z) + 0.03, z), tmpV.set(rand(-0.4, 0.4), rand(0.6, 1.3), rand(-0.4, 0.4)), SPLASH_COL, rand(0.03, 0.05), rand(0.15, 0.28), -9, 0.5, 0, 0.55);
       }
     }
     setLevel(r);
