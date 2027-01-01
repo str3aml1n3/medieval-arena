@@ -1,4 +1,4 @@
-"""Builds the archer and the wizard from their shape (cast_shape.py) and their painted sheets (art/<who>), as glTF.
+"""Builds the archer and the wizard from their shape (cast_shape.py) and their painted views (art/<who>), as glTF.
 
 Run:  python3.13 -m venv v && v/bin/pip install 'bpy==5.3.*' scipy Pillow numba && v/bin/python tools/build_cast.py -- archer
 Writes models/<who>.glb and textures/<who>-color, -normal and -metal.jpg.
@@ -6,7 +6,7 @@ Writes models/<who>.glb and textures/<who>-color, -normal and -metal.jpg.
 The shape is thinned to a game mesh, unwrapped, given its textures by projecting the painted views back on, and tied to the
 same joints as the hero (see build_hero.py for what travels in the file), so every pose and strike of his fits them too. Here
 each vertex also says which garment it is, so a robe hangs between both legs instead of splitting down the middle, and
-_CLOTH says how much it swings (clothMotion in game.js).
+_SWING says how much it swings (clothMotion in game.js).
 """
 import bpy, bmesh, math, os, pathlib, sys
 import numpy as np

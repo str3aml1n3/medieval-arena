@@ -76,6 +76,9 @@
   .newbest { font-weight:700; color:#ffe6ae; }
   .acts { display:flex; flex-direction:column; gap:10px; width:min(320px, 100%); margin-top:32px; }
   .pair { display:contents; }
+  .pick { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; max-width:420px; margin-top:18px; } .pick .btn { min-height:48px; padding:8px 4px; text-align:center; font-size:15px; letter-spacing:.02em; }
+  .pick .btn[aria-pressed=true] { color:#1d1108; text-shadow:0 1px 0 rgba(255,236,190,.55); } .pick .btn[aria-pressed=true]::before { background-image:var(--tex-grain), linear-gradient(#f0cf8a, #cf9f54 45%, #8f6428); border-color:#f7dfa8; border-bottom-color:#5c3d16; }
+  .pick .btn.busy { animation:pickwait .8s ease-in-out infinite alternate; } @keyframes pickwait { to { opacity:.5; } }
   /* worn metal: hammered gold for the main choice, dark iron with a gold edge for the rest. The plate is a layer of its
      own, because its wear mask (chips and pits, from uiSkins() in game.js) would also cut holes in the focus ring. */
   .btn { box-sizing:border-box; position:relative; isolation:isolate; min-height:48px; padding:10px 20px; text-align:left; font-size:17px; font-weight:700; letter-spacing:.04em; line-height:1.2; cursor:pointer; border:0; border-radius:2px; touch-action:manipulation;
@@ -352,6 +355,8 @@
     <div class="head"><img class="crest" src="icon-512.png" alt=""><h1>Medieval Arena</h1>
     <p class="lead">One blade, one beast, no retreat.</p>
     <p id="titleBest" class="best"></p></div>
+    <div class="pick" role="group" aria-label="Your fighter"><button class="btn" data-char="swordsman" aria-pressed="true">Swordsman</button><button class="btn" data-char="archer" aria-pressed="false">Archer</button><button class="btn" data-char="wizard" aria-pressed="false">Wizard</button></div>
+    <p class="best" id="pickSay" role="status"></p>
     <div class="acts">
       <button class="btn main" id="startBtn">Enter the arena</button>
       <button class="btn" id="partyBtn">Play together</button>

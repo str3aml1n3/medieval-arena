@@ -54,6 +54,15 @@ names). Animation is procedural:
 - **Locomotion** is layered over the upper-body pose: hip swing, knee fold, pelvis twist, arm swing, lean into
   acceleration and bank into turns. There is also breathing, an idle weight shift, and writhing after a hit.
 
+### The archer and the wizard (`characters.js`)
+`createCast` returns their entries for `CHARACTERS` (`load()` fetches a character, `build()` makes a rig) and the shots. `wearCharacter(id)` swaps the contents of `hero`; `chooseCharacter(id)` is the title screen's picker and saves `settings.char`. A rig may bring its own `poses` (`posed(name)` falls back to `POSE`), `combo`, `sides`, `swings`, `guardCost`, `stride` (shorter steps in a robe), `hand` (which one holds the weapon) and `weapon` (its name on screen).
+
+- **Strikes** with a `shot` go through the same attack state as the sword's. At the moment a blade would land, `cast.loose` lets it fly, and it wounds through `Beast.takeHit`. `times` are wind-up, strike and recovery in seconds.
+- **Arms** are led, not posed. `hold` gives each fist a place and a direction in the fighter's own frame, and `lead` bends shoulder, elbow and wrist to get there, blending to the pose when he is hurt, falls or jumps.
+- **The bow** bends with its `nock`: whatever moves the nock draws string and limbs (a morph target), which is how companions see it too.
+- **Shots** start in one function, shared with companions through `net.share('shot', ...)`. `KINDS` has each kind's size, drop, homing and blast. Used-up shots are kept for the next ones.
+- **Cloth:** the models mark what hangs loose (`_SWING`), and `clothMotion` moves it.
+
 ### Player states (`P.state`)
 | State | What happens |
 |---|---|
@@ -191,7 +200,7 @@ Music and sound volume, mouse sensitivity, brightness (tone-mapping exposure), w
 | Hook | Effect |
 |---|---|
 | `?auto=1` | Skip the title screen and start fighting at once. |
-| `window.__game` | `{ P, beasts, hero, camera, scene, THREE, game, settings, Weather, POSE, startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn, lockTarget, lockOn, press(code), hold(code, on), step(seconds) }` |
+| `window.__game` | `{ cast, chooseCharacter, P, beasts, hero, camera, scene, THREE, game, settings, Weather, POSE, startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn, lockTarget, lockOn, press(code), hold(code, on), step(seconds) }` |
 | `__game.step(s)` | Run the world for `s` seconds in 1/60 s steps without drawing. Inputs from `press` (one tick) and `hold` apply. |
 | `__game.bolt(x, z)`, `__game.Marks` | Ground the barrier at a spot; add marks by hand. |
 | `window.__freezeAI = true` | Stop the beasts. |

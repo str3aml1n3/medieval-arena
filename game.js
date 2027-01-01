@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILD } from './version.js';
 import { createNet } from './net.js';
+import { createCast } from './characters.js';
 const net = createNet(); // co-op (net.js); it gets hold of the game at the end of this file
 
 // The world is the same on every visit: while it's being built (the ground, the clutter, the town, its houses' types,
@@ -2679,15 +2680,23 @@ const SWINGS = {
   heavy: { w: 'heavyW', seq: ['heavyS'], arc: 0.7, dmg: 1.75, lunge: 2.6, slow: 1.3 },
 };
 const COMBO = ['chop', 'rl', 'lr', 'spin', 'wave', 'heavy'];
+const combo = () => hero.combo || COMBO; // the chain of whoever you play
 const easeIn = t => t * t, easeOut = t => 1 - (1 - t) * (1 - t);
 
 const hero = buildHero();
 // The playable characters. `build` makes a new, independent rig ({ root, j, sword, sheath, ... } like buildHero's): one for
 // the player himself and one for every companion who plays that character. P.char says who the player is.
 let heroTemplate = null;
+let shieldTemplate = null;
 const CHARACTERS = {
-  swordsman: { name: 'Swordsman', build: () => (heroTemplate ? buildHeroGLB(heroTemplate.scene, heroTemplate.tex) : buildHero()) },
-};
+  swordsman: { name: 'Swordsman', about: 'Sword, shield and the most health', hp: 100, ready: true, build: () => withShield(heroTemplate ? buildHeroGLB(heroTemplate.scene, heroTemplate.tex) : buildHero()) },
+}; // the archer and the wizard join them below (characters.js)
+// every swordsman has a shield of his own, on his back until he draws
+function withShield(rig) {
+  if (!shieldTemplate) return rig;
+  const o = rig.shield = shieldTemplate.clone(true); o.userData.grip = shieldTemplate.userData.grip; rig.netParts = [o];
+  rig.j.spine.add(o); o.position.copy(SHIELD.back.at); o.quaternion.copy(SHIELD.back.turn); return rig;
+}
 // ---- surface detail for the hero's leather and hair, and the stand-in Thornbeak, which has no texture coordinates: projected
 // from three sides (triplanar, in the part's own space) and blended by the surface's facing. It tints the colour (a
 // grey texture: 0.5 = no change) and bumps the normal from the texture's slope, so grain and strands catch the light.
@@ -3019,16 +3028,18 @@ function bendBody(model, f, colorMap) {
 // the colour map, the hem by being tied to the hips below the belt), one spring says how far the cloth trails, and the
 // vertex shader moves it. The scabbard swings on the same spring.
 const cloth = { off: { value: new V3() }, flut: { value: 0 }, t: { value: 0 }, vel: new V3(), last: new V3(), yaw: 0 };
-function clothMotion(mat) {
+function clothMotion(mat, C = cloth) { // (the archer's and the wizard's own: what hangs is marked in the model)
   mat.userData.moreKey = 'cloth';
   mat.userData.moreCompile = sh => {
-    Object.assign(sh.uniforms, { uCloth: cloth.off, uFlut: cloth.flut, uClothT: cloth.t });
+    Object.assign(sh.uniforms, { uCloth: C.off, uFlut: C.flut, uClothT: C.t });
     sh.vertexShader = 'attribute float aCloth; uniform vec3 uCloth; uniform float uFlut, uClothT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       transformed += aCloth * uCloth * (0.8 + 0.2 * sin(position.x * 14.0 + position.z * 9.0));
       transformed += objectNormal * aCloth * uFlut * sin(uClothT * 11.0 + position.y * 26.0 + position.x * 17.0);`);
   };
 }
 function clothWeights(g, map) {
+  const own = g.attributes._swing; // the archer's and the wizard's build script marks what hangs loose
+  if (own) { const w = new Float32Array(own.count); for (let i = 0; i < w.length; i++) w[i] = own.getX(i); g.deleteAttribute('_swing'); g.setAttribute('aCloth', new THREE.BufferAttribute(w, 1)); return; }
   const p = g.attributes.position, uv = g.attributes.uv, J = g.attributes.skinIndex, W = g.attributes.skinWeight; if (!map?.image || !uv) return;
   const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(map.image, 0, 0, S, S);
   const D = x.getImageData(0, 0, S, S).data, sums = new Map(), w = new Float32Array(p.count);
@@ -3054,7 +3065,7 @@ function updateCloth(dt) {
   const o = C.off.value; C.vel.addScaledVector(clothV.sub(o), 190 * dt).multiplyScalar(Math.exp(-9 * dt)); o.addScaledVector(C.vel, dt);
   if (o.length() > 0.1) o.setLength(0.1);
   C.t.value += dt; C.flut.value = 0.003 + 0.0014 * Math.min(6, Math.hypot(P.vel.x, P.vel.z)) + 0.003 * Weather.rain;
-  const sh = hero.sheath; if (sh) { const b = sh.userData.base ||= sh.rotation.clone(); sh.rotation.x = b.x + o.z * 3.2; sh.rotation.z = b.z - o.x * 2.6; }
+  const sh = hero.sheath; if (sh && !hero.ranged) { const b = sh.userData.base ||= sh.rotation.clone(); sh.rotation.x = b.x + o.z * 3.2; sh.rotation.z = b.z - o.x * 2.6; }
 }
 // Blender-built hero (tools/build_hero.py -> models/hero.glb); swapped in place of the primitive hero at load.
 function buildHeroGLB(tpl, tex = {}) {
@@ -3090,8 +3101,9 @@ scene.add(hero.root);
 hero.root.userData.occluder = true; // throws light shafts
 const HJMAP = { spine: 'spine', neck: 'neck', lSh: 'lSh', lEl: 'lEl', rSh: 'rSh', rEl: 'rEl', rHa: 'rHa', lHip: 'lHip', lKn: 'lKn', rHip: 'rHip', rKn: 'rKn', hipR: 'hips' };
 // at ease he is never quite still: he glances about and shifts his weight, slowly and never in step with himself
+const posed = name => hero.poses?.[name] || POSE[name]; // a character's own pose, or else the swordsman's
 function atEase(t) {
-  const p = blend(POSE.atEase, POSE.atEase, 0), sway = Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.31 + 1) * 0.4, glance = Math.sin(t * 0.37) * Math.sin(t * 0.23 + 2);
+  const p = blend(posed('atEase'), posed('atEase'), 0), sway = Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.31 + 1) * 0.4, glance = Math.sin(t * 0.37) * Math.sin(t * 0.23 + 2);
   p.neck[1] += glance * 0.32; p.neck[0] += Math.sin(t * 0.41 + 1) * 0.04; p.spine[1] += glance * 0.03;
   p.hipR[2] += sway * 0.018; p.lHip[2] -= sway * 0.018; p.rHip[2] -= sway * 0.018; p.spine[2] -= sway * 0.024;
   p.rSh[0] += Math.sin(t * 0.7) * 0.03; p.rEl[0] += Math.sin(t * 0.7 + 0.6) * 0.05;
@@ -3104,6 +3116,7 @@ function applyHero(p, k, dt) {
     o.rotation.x = damp(o.rotation.x, v[0], k, dt); o.rotation.y = damp(o.rotation.y, v[1], k, dt); o.rotation.z = damp(o.rotation.z, v[2], k, dt);
   }
   hero.j.hips.position.y = damp(hero.j.hips.position.y, 0.98 + p.hy, k, dt);
+  hero.arms?.(p, k, dt, game.state === 'title' ? 'idle' : P.state);
 }
 // Feet: they point along the shin, but where that would push the toe or the heel into the ground, the ankle gives way.
 const footV = new V3();
@@ -3124,10 +3137,10 @@ function plantFeet(dt) {
 // (easeSword), so that drawing and sheathing show no jump.
 const swordMove = { t: 1, pos: new V3(), rot: new THREE.Quaternion(), home: new V3() }, swordM = new THREE.Matrix4(), swordS = new V3(), noTurn = new THREE.Quaternion();
 function setSwordInHand(inHand, ease = false) {
-  const parent = inHand ? hero.j.rHa : hero.sheath, w = swordMove;
+  const hand = hero.hand || hero.j.rHa, parent = inHand ? hand : hero.sheath, w = swordMove; // (the wizard's staff never leaves his hand)
   if (ease) { hero.root.updateMatrixWorld(true); swordM.copy(parent.matrixWorld).invert().multiply(hero.sword.matrixWorld).decompose(w.pos, w.rot, swordS); }
   parent.add(hero.sword);
-  w.home.set(0, 0, 0); if (inHand && hero.grip) w.home.copy(hero.grip);
+  w.home.set(0, 0, 0); if (parent === hand && hero.grip) w.home.copy(hero.grip);
   w.t = ease ? 0 : 1; easeSword(0);
 }
 function easeSword(dt) {
@@ -3759,17 +3772,18 @@ function hitPlayer(e, dmg, heavy) {
   const vrGuard = xrActive && facing ? vr.isGuardingToward(e) : false;
   if ((P.state === 'block' || vrGuard) && facing) {
     // the shield takes a blow for much less than the bare blade does
-    const shield = hasShield() && (!xrActive || vrGuard === 'shield'), cost = shield ? (heavy ? 26 : 10) : heavy ? 38 : 16;
-    const sp = (shield ? hero.shield : hero.swordMid).getWorldPosition(new V3()); if (shield) sp.addScaledVector(dir, -0.14);
+    const shield = hasShield() && (!xrActive || vrGuard === 'shield'), cost = shield ? (heavy ? 26 : 10) : (heavy ? 38 : 16) * (hero.guardCost || 1);
+    const clang = h => (shield ? SFX.shield(h) : hero.ward ? SFX.ward(h) : SFX.block());
+    const sp = (shield ? hero.shield : hero.ward || hero.swordMid).getWorldPosition(new V3()); if (shield) sp.addScaledVector(dir, -0.14);
     const guardHand = xrActive && shield ? vr.offHand() : vr.domHand();
     if (P.st >= cost) {
-      P.st -= cost; P.stDelay = 0.8; shield ? SFX.shield(heavy) : SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
+      P.st -= cost; P.stDelay = 0.8; clang(heavy); if (!hero.ward) sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
       if (heavy) Marks.scuff(P.pos.x + dir.x * 0.4, P.pos.z + dir.z * 0.4, Math.atan2(dir.x, dir.z), 1);
-      P.vel.copy(dir).multiplyScalar((heavy ? 5 : 2) * (shield ? 0.7 : 1)); hitStop = heavy ? 0.12 : 0.08; popText(sp, shield ? 'BLOCKED' : 'PARRY', 'block');
+      P.vel.copy(dir).multiplyScalar((heavy ? 5 : 2) * (shield ? 0.7 : 1)); hitStop = heavy ? 0.12 : 0.08; popText(sp, shield || hero.ward ? 'BLOCKED' : 'PARRY', 'block');
       if (xrActive) vr.haptic(guardHand, heavy ? 0.9 : 0.55, heavy ? 140 : 80);
       e.onBlocked(heavy); return true;
     }
-    P.st = 0; shield ? SFX.shield(true) : SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
+    P.st = 0; clang(true); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
     if (xrActive) vr.haptic(guardHand, 1, 160);
     guardBroken = true;
   }
@@ -3823,14 +3837,15 @@ function startAttack(step, lf, rt, target, fw) {
   // A forward strike (action + W) or a plain click follows the combo: chop, cross-cuts, turn-around, weave, heavy, so
   // pressing W in rhythm runs the whole chain. A and D always give the cut to that side, at any point in the chain
   // (and still count as a step of it).
-  let type = COMBO[step];
-  if (!fw) { if (lf) type = 'rl'; else if (rt) type = 'lr'; }
-  const sw = SWINGS[type];
+  let type = combo()[step];
+  if (!fw) { if (lf) type = hero.sides?.[0] || 'rl'; else if (rt) type = hero.sides?.[1] || 'lr'; }
+  const sw = hero.swings?.[type] || SWINGS[type];
   Object.assign(P, { state: 'attack', t: 0, step, swing: sw, swingType: type, queued: false, failed: false, swungSound: false });
   P.swingId++; P.queued = null; P.chainGrace = 0; P.atkBuf = null;
   P.hitSet.clear();
   const sp = Math.max(0.72, Math.pow(0.93, step)) * (sw.slow || 1);
   P.times = { w: 0.21 * sp * (sw.wMul || 1), a: 0.11 * sp * (sw.aMul || 1), r: 0.42 * sp };
+  if (sw.times) [P.times.w, P.times.a, P.times.r] = sw.times;
   P.seg = -1;
   P.st = Math.max(0, P.st - (7 + step * 2)); P.stDelay = 0.6;
   if (target) P.yaw = dampAng(P.yaw, yawTo(P.pos, target.pos), 30, 0.05);
@@ -3886,14 +3901,14 @@ function updatePlayer(dt) {
   switch (P.state) {
     case 'idle':
     case 'block': {
-      if (!canAct) { tp = P.drawn ? POSE.stance : POSE.relaxed; break; }
+      if (!canAct) { tp = P.drawn ? posed('stance') : posed('relaxed'); break; }
       if (wantDraw) { startDraw(); if (!P.drawn && (pressed.has('AtkF') || pressed.has('AtkL') || pressed.has('AtkR'))) P.pendingAtk = { l: swL, r: swR, f: swF }; break; }
       const buf = !wantAttack && P.atkBuf && !(wantBlock && P.drawn) ? P.atkBuf : null;
       if (wantAttack || buf) {
         const bl = buf ? buf.l : swL, br = buf ? buf.r : swR, bf = buf ? buf.f : swF;
         if (!P.drawn) { startDraw(); P.pendingAtk = { l: bl, r: br, f: bf }; P.atkBuf = null; break; }
         // a strike right after the last one finished still chains (a forgiving late window)
-        const late = P.chainGrace > 0 && P.lastStep < COMBO.length - 1;
+        const late = P.chainGrace > 0 && P.lastStep < combo().length - 1;
         if (P.st >= 6) { startAttack(late ? P.lastStep + 1 : 0, bl, br, target, bf); if (late) popText(hero.swordTip.getWorldPosition(new V3()), 'GOOD', 'timing'); break; }
         if (wantAttack) winded(); // too tired to swing: say so, rather than eat the input
       }
@@ -3921,17 +3936,18 @@ function updatePlayer(dt) {
       desired.addScaledVector(fwdV, f).addScaledVector(rightV, s * 0.9);
       if (desired.length() > 1) desired.normalize();
       desired.multiplyScalar(speed);
-      if (P.state === 'block') { tp = hasShield() ? POSE.shieldBlock : POSE.block; k = 22; }
-      else tp = P.drawn ? POSE.stance : POSE.relaxed;
+      if (P.state === 'block') { tp = hasShield() ? POSE.shieldBlock : posed('block'); k = 22; }
+      else tp = P.drawn ? posed('stance') : posed('relaxed');
       moving = true;
       break;
     }
     case 'draw': {
       P.t += dt;
-      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); setShieldOnArm(P.drawn, true); (P.drawn ? SFX.draw : SFX.sheath)(); }
+      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); setShieldOnArm(P.drawn, true); if (!hero.ranged) (P.drawn ? SFX.draw : SFX.sheath)(); else SFX.stow(); }
       // drawing, the hand pulls the blade clear; sheathing, it stays on the hilt until the blade is home
       const reach = P.t < (P.sheathing ? 0.42 : 0.28);
-      tp = reach ? POSE.draw : P.sheathing ? POSE.relaxed : P.t < 0.38 ? POSE.drawOut : POSE.stance; k = reach ? 20 : 16;
+      if (hero.ranged) { tp = P.sheathing === reach ? posed('stance') : posed('relaxed'); k = 12; }
+      else { tp = reach ? POSE.draw : P.sheathing ? POSE.relaxed : P.t < 0.38 ? POSE.drawOut : POSE.stance; k = reach ? 20 : 16; }
       if (fw) desired.copy(fwdV).multiplyScalar(2.2);
       if (lf && !target) P.yaw += 2 * dt; if (rt && !target) P.yaw -= 2 * dt;
       moving = true;
@@ -3953,7 +3969,7 @@ function updatePlayer(dt) {
       // A press that broke the chain (too early), or one after the last strike of the combo, is never just swallowed:
       // pressed again once this cut has landed, it starts a fresh chain from the first strike.
       if (wantAttack) {
-        const chainable = P.step < COMBO.length - 1 && !P.failed;
+        const chainable = P.step < combo().length - 1 && !P.failed;
         if (chainable && P.t < winStart - 0.12) { P.failed = true; P.queued = null; popText(hero.swordTip.getWorldPosition(new V3()), 'TOO EARLY', 'timing'); }
         else if (P.t >= winStart - 0.12) P.queued = { l: swL, r: swR, f: swF, at: P.t, fresh: !chainable };
       }
@@ -3965,14 +3981,20 @@ function updatePlayer(dt) {
       }
       if (wantDodge && P.t > w + a && target && P.st >= 18) { startDodge(); hero.bladeMat.emissive.setRGB(0, 0, 0); break; }
       if (wantDodge && P.t > w + a && !target && P.st >= 8) { startJump(fw); hero.bladeMat.emissive.setRGB(0, 0, 0); break; }
-      if (!P.swungSound && P.t >= w * 0.7) { SFX.swing(P.step); P.swungSound = true; }
+      if (!P.swungSound && !P.swing.shot && P.t >= w * 0.7) { SFX.swing(P.step); P.swungSound = true; }
       if (P.t < w && target) P.yaw = dampAng(P.yaw, yawTo(P.pos, target.pos), 10, dt);
       else if (P.t < w) { if (lf) P.yaw += 1.2 * dt; if (rt) P.yaw -= 1.2 * dt; }
       let v = 0;
       if (P.t >= w * 0.5 && P.t < w + a) v = P.swing.lunge * 2.6; else if (P.t < w + a + r * 0.3) v = P.swing.lunge * 0.5;
       desired.copy(fwdV).multiplyScalar(v); velK = 20;
-      const sw = P.swing, seq = sw.seq, W = POSE[sw.w], base = POSE.stance, last = POSE[seq[seq.length - 1]];
-      if (P.t < w) tp = blend(base, W, easeOut(P.t / w));                       // quick wind-up that hangs for an instant
+      const sw = P.swing, base = posed('stance');
+      if (sw.side && P.t < w) desired.copy(rightV).multiplyScalar(sw.side * 4.6 * Math.min(1, P.t / 0.08) * (1 - P.t / w)); // the archer slips aside as he draws
+      const seq = sw.seq || ['stance'], W = POSE[sw.w] || base, last = POSE[seq[seq.length - 1]];
+      if (sw.shot) { // the archer's and the wizard's: it flies at the moment a blade would land
+        const to = posed(sw.aim), from = sw.from ? posed(sw.from) : to;
+        if (P.seg < 0 && P.t >= w) { P.seg = 0; cast.loose(hero); }
+        tp = P.t < w ? blend(base, from, easeOut(Math.min(1, P.t / (w * 0.7)))) : P.t < w + a ? blend(from, to, ease((P.t - w) / a)) : blend(to, base, ease(clamp((P.t - w - a - r * 0.3) / (r * 0.7), 0, 1)));
+      } else if (P.t < w) tp = blend(base, W, easeOut(P.t / w));                       // quick wind-up that hangs for an instant
       else if (P.t < w + a + 0.025) {
         const u = Math.min(0.9999, (P.t - w) / a) * seq.length, i = Math.floor(u);
         const cutting = !sw.cuts || sw.cuts.includes(i);
@@ -3984,10 +4006,10 @@ function updatePlayer(dt) {
         tp = x < 0.3 ? blend(seq.length > 1 ? POSE[seq[seq.length - 2]] : W, last, 1 + 0.07 * Math.sin(Math.PI * x / 0.3))
           : blend(last, base, ease(clamp((x - 0.3) / 0.7, 0, 1)));
       }
-      tp = blend(tp, tp, 0); tp.hipR[1] += tp.spine[1] * 0.26; tp.spine[1] *= 0.82; // the hips turn into the blow, not just the chest
+      tp = blend(tp, tp, 0); if (!sw.shot) { tp.hipR[1] += tp.spine[1] * 0.26; tp.spine[1] *= 0.82; } // the hips turn into the blow, not just the chest
       if (sw.spin) P.visYaw = -Math.PI * 2 * ease(clamp((P.t - w * 0.3) / (w * 0.7 + a * 1.1), 0, 1)); // the whole body goes round, slow enough to read
-      k = 30;
-      const inWin = P.step < COMBO.length - 1 && !P.failed && P.t >= winStart - 0.12;
+      k = sw.shot ? 22 : 30;
+      const inWin = P.step < combo().length - 1 && !P.failed && P.t >= winStart - 0.12;
       const g = inWin ? 0.6 + 0.4 * Math.sin(P.t * 40) : 0;
       hero.bladeMat.emissive.setRGB(0.9 * g, 0.55 * g, 0.2 * g);
       if (P.t >= tot) { P.state = 'idle'; hero.bladeMat.emissive.setRGB(0, 0, 0); if (!P.failed) { P.chainGrace = 0.3; P.lastStep = P.step; } }
@@ -4041,13 +4063,13 @@ function updatePlayer(dt) {
       break;
     }
   }
-  if (!tp) tp = P.drawn ? POSE.stance : POSE.relaxed;
+  if (!tp) tp = P.drawn ? posed('stance') : posed('relaxed');
 
   // ---- locomotion, layered on top of the upper-body pose
   P.vel.x = damp(P.vel.x, desired.x, velK, dt); P.vel.z = damp(P.vel.z, desired.z, velK, dt);
   const spd = Math.hypot(P.vel.x, P.vel.z);
   // standing about with the sword away, he eases into a looser stance, and out of it the moment he moves or draws
-  P.ease = damp(P.ease || 0, tp === POSE.relaxed && P.state === 'idle' && desired.lengthSq() < 0.01 && spd < 0.3 ? 1 : 0, 5, dt);
+  P.ease = damp(P.ease || 0, tp === posed('relaxed') && P.state === 'idle' && desired.lengthSq() < 0.01 && spd < 0.3 ? 1 : 0, 5, dt);
   tp = P.ease > 0.01 ? blend(tp, atEase(time), P.ease) : blend(tp, tp, 0);
   P.gaitW = damp(P.gaitW, moving && spd > 0.3 ? 1 : 0, 9, dt); // the cycle eases in and out instead of snapping on
   const gw = P.gaitW;
@@ -4058,8 +4080,9 @@ function updatePlayer(dt) {
     const fdot = spd > 0.05 ? (P.vel.x * fwdV.x + P.vel.z * fwdV.z) / spd : 1, sdot = spd > 0.05 ? (P.vel.x * rightV.x + P.vel.z * rightV.z) / spd : 0;
     const dir = fdot < -0.3 ? -1 : 1, fa = Math.max(0.3, Math.abs(fdot));
     // legs: swing from the hip; the knee folds only on the leg travelling forward and folds deeper at a run
-    tp.lHip[0] = tp.lHip[0] * (1 - 0.75 * gw) - s * 0.7 * a * dir * fa; tp.rHip[0] = tp.rHip[0] * (1 - 0.75 * gw) + s * 0.7 * a * dir * fa;
-    tp.lKn[0] = lerp(tp.lKn[0], 0.12 + Math.max(0, c * dir) * (1.1 + run * 0.5) * a, gw); tp.rKn[0] = lerp(tp.rKn[0], 0.12 + Math.max(0, -c * dir) * (1.1 + run * 0.5) * a, gw);
+    const leg = hero.stride || 1; // shorter in a robe
+    tp.lHip[0] = tp.lHip[0] * (1 - 0.75 * gw) - s * 0.7 * leg * a * dir * fa; tp.rHip[0] = tp.rHip[0] * (1 - 0.75 * gw) + s * 0.7 * leg * a * dir * fa;
+    tp.lKn[0] = lerp(tp.lKn[0], 0.12 + Math.max(0, c * dir) * (1.1 + run * 0.5) * a * leg, gw); tp.rKn[0] = lerp(tp.rKn[0], 0.12 + Math.max(0, -c * dir) * (1.1 + run * 0.5) * a * leg, gw);
     // side-stepping: the legs open and close across the body instead of scissoring forward
     tp.lHip[2] += s * 0.24 * sdot * a; tp.rHip[2] += s * 0.24 * sdot * a;
     // pelvis and chest: the hips twist with the stride and dip over the swinging leg, the chest counter-rotates, the head stays level
@@ -4142,7 +4165,7 @@ function updatePlayer(dt) {
   updateCloth(dt);
   plantFeet(dt);
   hero.root.updateMatrixWorld(true);
-  if (P.state === 'attack') {
+  if (P.state === 'attack' && !P.swing.shot) {
     const { w, a } = P.times;
     if (P.t > w * 0.55 && P.t < w + a + 0.07) trail.push(hero.swordBase.getWorldPosition(new V3()), hero.swordTip.getWorldPosition(new V3()), P.swingType === 'heavy' ? 1.4 : 1);
   }
@@ -4164,6 +4187,38 @@ function separate() {
     if (d < min && d > 0.0001) { const p = (min - d) / 2, nx = dx / d, nz = dz / d; a.pos.x -= nx * p; a.pos.z -= nz * p; b.pos.x += nx * p; b.pos.z += nz * p; }
   }
 }
+
+// ============================================================ who you play
+// The archer and the wizard (characters.js). Their shots strike through the same Beast.takeHit as the sword.
+const cast = createCast({ std, scene, P, hero, beasts, obstacles, ARENA_R, fxAdd, fxDust, net, nz, tn, groundH, SFX, rimHighlight, clothMotion, bendBody, pose, popText, dust,
+  time: () => time, target: () => currentTarget(), leather: () => heroTemplate?.tex.leather, standIn: () => CHARACTERS.swordsman.build(),
+  kick: v => { shake = Math.max(shake, v); }, scorch: (x, z) => Marks.scuff(x, z, rand(0, 6), 2),
+  lightly(fn) { const h = hitStop, v = shake; fn(); hitStop = Math.max(h, Math.min(hitStop, 0.045)); shake = Math.max(v, shake * 0.55); } }); // a hit from afar doesn't jolt the archer's own arm
+SFX.stow = () => { nz({ dur: 0.2, f0: 700, f1: 1500, q: 1.2, gain: 0.14 }); tn({ dur: 0.08, f0: 210, f1: 150, gain: 0.12, delay: 0.1 }); };
+Object.assign(CHARACTERS, cast.list);
+// puts another character in his place, standing as he stood
+function wearCharacter(id) {
+  hero.root.traverse(o => o.skeleton?.dispose()); hero.root.removeFromParent();
+  for (const k of Object.keys(hero)) delete hero[k];
+  Object.assign(hero, CHARACTERS[id].build()); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
+  if (hero.cloth) Object.assign(cloth, hero.cloth);
+  const full = P.hp / P.maxHp; P.char = id; P.maxHp = CHARACTERS[id].hp; P.hp = P.ghostHp = Math.round(full * P.maxHp);
+  if (P.state === 'attack' || P.state === 'draw') P.state = 'idle';
+  setSwordInHand(P.drawn); setShieldOnArm(P.drawn); shieldArm.on = false; titleT = 0;
+}
+// the player's choice: fetches the character if need be, and is remembered
+async function chooseCharacter(id, keep = true) {
+  if (!CHARACTERS[id]) id = 'swordsman';
+  settings.char = id; if (keep) saveSettings(); paintPicker(id);
+  try { await CHARACTERS[id].load?.(); } catch (e) { if (settings.char === id) { settings.char = P.char; paintPicker(P.char); $('pickSay').textContent = 'Could not load. Try again.'; } return; }
+  if (settings.char === id && P.char !== id && !xrActive) wearCharacter(id);
+  paintPicker(settings.char);
+}
+function paintPicker(id) {
+  for (const b of document.querySelectorAll('[data-char]')) { const on = b.dataset.char === id; b.setAttribute('aria-pressed', on); b.classList.toggle('busy', on && !CHARACTERS[id].ready); }
+  $('pickSay').textContent = CHARACTERS[id].about;
+}
+for (const b of document.querySelectorAll('[data-char]')) b.onclick = () => chooseCharacter(b.dataset.char);
 
 // ============================================================ rounds
 const game = { state: 'title', round: 0, betweenT: 0, deadT: 0, msgT: 0, victoryT: 0 };
@@ -4247,6 +4302,7 @@ function resetHero() {
   P.pos.set([0, 1.7, -1.7, 3.4][net.slot], 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI; // companions side by side
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
+  cast.clear();
   Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
   if (xrActive) vr.reset();
 }
@@ -4258,7 +4314,7 @@ function quitToTitle() {
   resetHero();
   for (const e of beasts) e.dispose();
   beasts.length = 0; lockTarget = null;
-  P.drawn = false; setSwordInHand(false); setShieldOnArm(false);
+  P.drawn = false; setSwordInHand(false); setShieldOnArm(false); cast.clear();
   game.state = 'title'; game.round = game.victoryT = game.healLeft = 0; game.msgT = 1e-6; // the next step clears any message
   pressed.clear();
   showOverlay('title');
@@ -4283,7 +4339,7 @@ $('partyBtn').onclick = () => { showOverlay('party'); $('partyHost').focus({ pre
 
 // ============================================================ pause menu
 // res: 'auto' (adapts to the frame rate) or a fixed share of the full resolution. Phones start without light shafts.
-const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic', vrMove: 'both', vrTurn: 'snap', vrHand: 'right' };
+const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic', vrMove: 'both', vrTurn: 'snap', vrHand: 'right', char: 'swordsman' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-settings') || '{}')); } catch (e) { /* storage unavailable */ }
 // brightness (like medieval-sim's): scales the tone-mapping exposure, so it lifts the gloom without washing out the sky
 const applyBright = () => Daylight.update(); // brightness scales the exposure, which the time of day also sets
@@ -4912,7 +4968,7 @@ function updateHUD(dt) {
   setBar(H('php', '.fill'), P.hp / P.maxHp);
   setBar(H('php', '.ghost'), P.ghostHp / P.maxHp);
   setBar(H('pst', '.fill'), P.st / P.maxSt);
-  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? `KNOCKED DOWN — ${touch.portrait ? 'TAP' : touch.enabled ? 'TAP STRIKE' : gamepad.active ? 'PRESS A' : 'SPACE'} TO RISE` : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
+  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? `KNOCKED DOWN — ${touch.portrait ? 'TAP' : touch.enabled ? 'TAP STRIKE' : gamepad.active ? 'PRESS A' : 'SPACE'} TO RISE` : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + (hero.weapon ? hero.weapon + ' READY' : 'SWORD DRAWN')) : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
   const tgt = shownFoe();
   const eb = H('ebox');
   if (tgt && game.state !== 'title') {
@@ -5238,7 +5294,7 @@ function tick(rdt, xrFrame) {
   updateBanners();
   const fighting = game.state === 'play' && beasts.some(e => !e.dead && e.state !== 'wait');
   Music.setTheme(fighting ? 'fight' : Daylight.st.night > 0.5 ? 'night' : 'day');
-  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt);
+  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt); cast.update(dt);
   const friend = xrActive ? null : net.watched(); // fallen, you watch a companion fight on
   if (friend) net.asPlayer(friend, () => updateCamera(rdt)); else if (!xrActive) updateCamera(rdt);
   else vr.updateHUD(rdt);
@@ -6232,6 +6288,7 @@ const vr = unseeded(() => {
   }
 
   function onSessionStart(session = null) {
+    if (hero.ranged) wearCharacter('swordsman'); // in a headset the sword is in your own hand: for now only he fights there
     xrActive = true; state.active = true; state.session = session; state.menuOpen = false;
     sortedFor = -1;
     if (paused) { paused = false; $('pause').classList.add('hidden'); }
@@ -6276,7 +6333,7 @@ const vr = unseeded(() => {
     for (const o of popPool) { o.active = false; o.sp.visible = false; }
     camera.remove(vigQuad);
     rig.remove(camera);
-    hero.root.visible = true;
+    hero.root.visible = true; if (settings.char !== P.char) chooseCharacter(settings.char, false);
     shieldMount.visible = false; setSwordInHand(P.drawn, false); setShieldOnArm(P.drawn, false);
     camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
@@ -6372,7 +6429,7 @@ const vr = unseeded(() => {
 
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { net, CHARACTERS, ENEMIES, spawnEnemy, eachPlayer, Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
+window.__game = { net, cast, wearCharacter, chooseCharacter, CHARACTERS, ENEMIES, spawnEnemy, eachPlayer, Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
   P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE, vr,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
@@ -6410,9 +6467,10 @@ async function preload() {
     THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 14));
     try {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
-      heroTemplate = { scene: h.scene, tex }; scene.remove(hero.root); Object.assign(hero, CHARACTERS[P.char].build()); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
+      heroTemplate = { scene: h.scene, tex }; 
     } catch (e) { console.warn('hero.glb failed to load, using primitive hero', e); }
-    try { hero.shield = await loadShield(); hero.netParts = [hero.shield]; setShieldOnArm(false); } catch (e) { console.warn('shield.glb failed to load, he fights without', e); }
+    try { shieldTemplate = await loadShield(); } catch (e) { console.warn('shield.glb failed to load, he fights without', e); }
+    wearCharacter('swordsman'); await chooseCharacter(settings.char, false);
     try { beastTemplate = await loadBeast(); for (const t of beastTemplate.maps) if (t) renderer.initTexture(t); } // no hitch when the next kind walks in
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
   });
