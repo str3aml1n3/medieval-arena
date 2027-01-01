@@ -2472,11 +2472,10 @@ const SFX = {
     [640, 1490, 2380, 3720].forEach((f, i) => tn({ dur: 0.55 - i * 0.09, f0: f * rand(0.97, 1.03), f1: f * 0.985, gain: 0.16 / (i + 1) + 0.04, attack: 0.002 }));
     nz({ dur: 0.08, type: 'highpass', f0: 2500, f1: 5200, gain: 0.35 });
   },
-  // a beak on the shield: a knock of oak, the boards' dull boom, and a short ring of the iron
+  // a beak on the targe: a dull clank of old, rust-eaten plate, its rattle, and the thump of it into his arm
   shield(heavy) {
-    tn({ dur: 0.16, f0: 190, f1: 92, gain: heavy ? 0.5 : 0.34, attack: 0.002 }); tn({ dur: 0.09, f0: 430, f1: 250, gain: 0.16, attack: 0.001 });
-    nz({ dur: 0.07, type: 'bandpass', f0: 900, f1: 380, gain: heavy ? 0.75 : 0.5 });
-    [870, 2050].forEach((f, i) => tn({ dur: 0.22 - i * 0.07, f0: f * rand(0.97, 1.03), f1: f * 0.98, gain: 0.05 / (i + 1), attack: 0.002 }));
+    [310, 742, 1180, 1930].forEach((f, i) => tn({ dur: 0.3 - i * 0.05, f0: f * rand(0.97, 1.03), f1: f * 0.97, gain: (heavy ? 0.2 : 0.14) / (1 + i * 0.6), attack: 0.002 }));
+    tn({ dur: 0.13, f0: 170, f1: 85, gain: heavy ? 0.45 : 0.28, attack: 0.002 }); nz({ dur: 0.07, type: 'bandpass', f0: 2300, f1: 900, gain: heavy ? 0.7 : 0.45 });
   },
   // the beast calls take a pan (-1 left .. 1 right, from Beast.pan()) so a bird off-screen can be heard on its side
   screech(p = 1, pan = 0) {
@@ -3126,15 +3125,15 @@ function easeSword(dt) {
   hero.sword.position.lerpVectors(w.pos, w.home, e); hero.sword.quaternion.slerpQuaternions(w.rot, noTurn, e);
 }
 
-// ---- the swordsman's shield (tools/build_shield.py -> models/shield.glb, from the drawings in art/shield). Sheathed it hangs
+// ---- the swordsman's shield, a small rusty targe (tools/build_shield.py -> models/shield.glb, from the drawings in art/shield). Sheathed it hangs
 // on his back; with the sword out it is strapped to his left forearm. Its own axes: +Z out of the front, +Y up, and the
 // forearm along X through its origin, the elbow on the +X side. A character without one hides it (hero.shield.visible = false).
 const SHIELD = {
-  back: { at: new V3(-0.05, 0.085, -0.185), turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.06, Math.PI, 0.1)) },
-  arm: { at: new V3(0, -0.162, 0), turn: new THREE.Quaternion() },
+  back: { at: new V3(-0.045, 0.16, -0.2), turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.06, Math.PI, 0.1)) },
+  arm: { at: new V3(0, -0.15, 0), turn: new THREE.Quaternion() },
   // how he holds it, in his own frame (+Z ahead, +X his left): where the elbow goes from the shoulder, how far the shield is
   // turned out to his left, and how far its top leans back
-  guard: { elbow: new V3(0.1, -0.6, 0.79).normalize(), out: 0.05, lean: 0.08 },
+  guard: { elbow: new V3(0.06, -0.42, 0.9).normalize(), out: 0.05, lean: 0.08 },
   carry: { elbow: new V3(0.28, -0.9, 0.24).normalize(), out: 0.62, lean: 0.12 },
   swing: { elbow: new V3(0.5, -0.85, 0.02).normalize(), out: 1.05, lean: 0.1 },
 };

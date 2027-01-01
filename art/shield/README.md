@@ -1,10 +1,10 @@
 # The shield's drawings
 
-Drawn with [AI Horde](https://aihorde.net) (Juggernaut XL and AlbedoBase XL 3.1, 896×1152). [tools/build_shield.py](../../tools/build_shield.py) builds the shield from `front.jpg` and `back.jpg`; the game itself does not load them.
+Drawn with [AI Horde](https://aihorde.net) (Juggernaut XL and AlbedoBase XL 3.1). [tools/build_shield.py](../../tools/build_shield.py) builds the small rusty targe from `front.jpg` and `back.jpg`; the game itself does not load them.
 
-1. A plain template of the outline, rim, cross, boss and straps was drawn in code, so that front and back share every outline.
-2. `front.jpg` and `back.jpg`: image to image over that template (strength 0.6; the front once more at 0.45 after painting out some stray stars).
+1. A plain template of the plate, rim, rings, boss, rivets and straps was drawn in code, so that front and back share every outline.
+2. `front.jpg` and `back.jpg`: image to image over that template (strength about 0.57), patches of it turned to bare grey iron in code, then once more at 0.42 so that it reads as corroded metal and not as leather or wood.
 3. The mesh was built from those two, and rendered from the side and at three-quarters.
-4. `side.jpg`, `three-quarter.jpg` and `back-three-quarter.jpg`: image to image over those renders (strength 0.5), to check the bend, the thickness and the arch of the straps. They also showed the iron calmer than the first model had it, so its fine relief was turned down.
+4. `side.jpg` and `three-quarter.jpg`: image to image over those renders (strength 0.45), to check how deep the plate is dished and how far the boss stands out.
 
-If you redraw the front or back, keep the outline where it is, or update the pixel positions in the build script.
+If you redraw the front or back, keep everything where it is, or update the pixel positions in the build script.
