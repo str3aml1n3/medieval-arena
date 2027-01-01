@@ -127,15 +127,18 @@ export function createCast(g) {
 
   // ---- loading and building
   async function load(id) {
-    const T = {}, tex = async n => { try { const t = await loader.loadAsync(`textures/${id}-${n}.jpg`); t.flipY = false; t.anisotropy = 8; if (n === 'color') t.colorSpace = THREE.SRGBColorSpace; T[n] = t; } catch (e) { console.warn(`${id}-${n}.jpg failed to load`, e); } };
-    const [h] = await Promise.all([new GLTFLoader().loadAsync(`models/${id}.glb`), tex('color'), tex('normal'), tex('metal')]);
+    const T = {}, tex = async n => { try { const t = await loader.loadAsync(`textures/${id}-${n}.jpg`); t.flipY = false; t.anisotropy = 8; if (n.endsWith('color')) t.colorSpace = THREE.SRGBColorSpace; T[n] = t; } catch (e) { console.warn(`${id}-${n}.jpg failed to load`, e); } };
+    const [h] = await Promise.all([new GLTFLoader().loadAsync(`models/${id}.glb`), ...['', 'skin-'].flatMap(k => [tex(k + 'color'), tex(k + 'normal'), tex(k + 'metal')])]);
     templates[id] = { scene: h.scene, tex: T };
   }
   function body(id) {
     const { scene: tpl, tex } = templates[id], cloth = { off: { value: new V3() }, flut: { value: 0 }, t: { value: 0 } };
-    const mat = std(0xffffff, 1, tex.metal ? 0.8 : 0, { vertexColors: true, map: tex.color || null, roughnessMap: tex.metal || null, metalnessMap: tex.metal || null, envMapIntensity: 0.55, ...(tex.normal ? { normalMap: tex.normal, normalScale: new THREE.Vector2(1, -1) } : {}) });
-    g.rimHighlight(mat, 0x9fc8ff).userData.rimC.value.multiplyScalar(0.4); g.clothMotion(mat, cloth);
-    const model = tpl.clone(true), f = n => model.getObjectByName(n); model.traverse(o => { if (o.isMesh) o.material = mat; });
+    const dress = (k, more) => { // one sheet for his clothes, one for his head, hands and hair
+      const [color, normal, metal] = ['color', 'normal', 'metal'].map(n => tex[k + n]), mat = std(0xffffff, 1, metal ? 0.9 : 0, { vertexColors: true, map: color || null, roughnessMap: metal || null, metalnessMap: metal || null, envMapIntensity: 0.55, ...(normal ? { normalMap: normal, normalScale: new THREE.Vector2(1, 1) } : {}), ...more });
+      g.rimHighlight(mat, 0x9fc8ff).userData.rimC.value.multiplyScalar(0.4); g.clothMotion(mat, cloth); return mat;
+    };
+    const clothes = dress('', { side: THREE.DoubleSide }), skin = dress('skin-');
+    const model = tpl.clone(true), f = n => model.getObjectByName(n); model.traverse(o => { if (o.isMesh) o.material = o.name === 'Skin' ? skin : clothes; });
     const root = new THREE.Group(); root.rotation.order = 'YXZ'; root.add(model);
     const j = { hips: f('Hips'), spine: f('Spine'), neck: f('Neck'), lSh: f('ShoulderL'), lEl: f('ElbowL'), lHa: f('HandL'), rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'), lHip: f('HipL'), lKn: f('KneeL'), rHip: f('HipR'), rKn: f('KneeR') };
     g.bendBody(model, f, null); j.lAn = f('AnkleL'); j.rAn = f('AnkleR');

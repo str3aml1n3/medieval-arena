@@ -1,13 +1,14 @@
 # The archer's drawings
 
-Painted with [AI Horde](https://aihorde.net) (Juggernaut XL and AlbedoBase XL 3.1, upscaled with RealESRGAN), over pictures of the archer's own shape. [tools/build_cast.py](../../tools/build_cast.py) projects them onto the model; the game itself does not load them.
+One man from the front, the side and behind, drawn by [AI Horde](https://aihorde.net). His model is measured from these pictures and painted with them ([tools/build_cast.py](../../tools/build_cast.py)). The game itself does not load them.
 
-Asked in words for three matching views, these image models drew three different people in three different poses. So the order is the other way round from the [hero](../hero/README.md): first the shape, then the drawing.
+| File | What it is |
+|---|---|
+| `sheet.jpg` | The sheet as it was drawn: Z-Image-Turbo, 10 steps, guidance 1, 1536×1024, seed 8 |
+| `front.jpg`, `side.jpg`, `back.jpg` | Each view sharpened (Juggernaut XL or AlbedoBase XL, image to image at 0.3) and brought to one scale: 1.1 mm a pixel, soles on row 1870 |
+| `front-head.jpg`, `side-head.jpg`, `back-head.jpg` | The head, sharpened on its own at 0.4: 0.35 mm a pixel |
+| `face.npz` | 468 numbered points of the face, found in the drawing and on the base head it is pulled from |
 
-1. [tools/cast_shape.py](../../tools/cast_shape.py) sculpts the archer on the hero's measured body: his head, hands, feet and joints, with each garment added as a solid.
-2. [tools/cast_sheets.py](../../tools/cast_sheets.py) photographs that from the front, side and back with every garment in one flat colour, has the sheet repainted (img2img at 0.62), and then each view again, larger (at 0.38 and 0.5). The outlines stay where the shape has them.
-3. The best painting of each view was picked by eye (front at 0.5, side and back at 0.38) and saved here. Another run gives other faces: painting at random is part of it.
+The prompts, and every step from the sheet to these files, are in [tools/cast_sheets.py](../../tools/cast_sheets.py).
 
-**Who**, in both prompts (the rest of them is in `cast_sheets.py`):
-
-A lean weathered medieval ranger man with short brown stubble beard, under a raised moss green wool hood with a dagged shoulder mantle, brown leather jerkin with stitched seams and scuffs, cream linen sleeves and tunic hem, dark leather bracers with laces, wide leather belt, diagonal leather strap, brown wool hose, tall soft brown leather boots
+Most image models draw three different men when asked for three views. Z-Image-Turbo draws the same man, in about one sheet out of eight.

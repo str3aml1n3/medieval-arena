@@ -62,6 +62,7 @@ names). Animation is procedural:
 - **The bow** bends with its `nock`: whatever moves the nock draws string and limbs (a morph target), which is how companions see it too.
 - **Shots** start in one function, shared with companions through `net.share('shot', ...)`. `KINDS` has each kind's size, drop, homing and blast. Used-up shots are kept for the next ones.
 - **Cloth:** the models mark what hangs loose (`_SWING`), and `clothMotion` moves it.
+- **Models:** each has two meshes, `Clothes` (`textures/<id>-*.jpg`) and `Skin` (head, eyes, hands and hair, `textures/<id>-skin-*.jpg`). The cape and the skirts are single sheets drawn from both sides: with a lining, flutter pushed one side through the other.
 
 ### Player states (`P.state`)
 | State | What happens |
