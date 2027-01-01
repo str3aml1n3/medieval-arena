@@ -4077,7 +4077,7 @@ function hitPlayer(e, dmg, heavy) {
     const shield = hasShield() && (!xrActive || vrGuard === 'shield'), cost = shield ? (heavy ? 26 : 10) : (heavy ? 38 : 16) * (hero.guardCost || 1);
     const clang = h => (shield ? SFX.shield(h) : hero.ward ? SFX.ward(h) : SFX.block());
     const sp = (shield ? hero.shield : hero.ward || hero.swordMid).getWorldPosition(new V3()); if (shield) sp.addScaledVector(dir, -0.14);
-    const guardHand = xrActive && shield ? vr.offHand() : vr.domHand();
+    const guardHand = xrActive && (shield || hero.ranged) ? vr.offHand() : vr.domHand();
     if (P.st >= cost) {
       P.st -= cost; P.stDelay = 0.8; clang(heavy); if (!hero.ward) sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
       if (heavy) Marks.scuff(P.pos.x + dir.x * 0.4, P.pos.z + dir.z * 0.4, Math.atan2(dir.x, dir.z), 1);
@@ -4493,7 +4493,7 @@ function separate() {
 // ============================================================ who you play
 // The archer and the wizard (characters.js). Their shots strike through the same Beast.takeHit as the sword.
 const cast = createCast({ std, scene, P, hero, beasts, obstacles, ARENA_R, fxAdd, fxDust, net, nz, tn, groundH, SFX, rimHighlight, clothMotion, bendBody, pose, popText, dust,
-  time: () => time, target: () => currentTarget(), leather: () => heroTemplate?.tex.leather, standIn: () => CHARACTERS.swordsman.build(),
+  time: () => time, xr: () => xrActive, winded: () => winded(), target: () => currentTarget(), leather: () => heroTemplate?.tex.leather, standIn: () => CHARACTERS.swordsman.build(),
   kick: v => { shake = Math.max(shake, v); }, scorch: (x, z) => Marks.scuff(x, z, rand(0, 6), 2),
   lightly(fn) { const h = hitStop, v = shake; fn(); hitStop = Math.max(h, Math.min(hitStop, 0.045)); shake = Math.max(v, shake * 0.55); } }); // a hit from afar doesn't jolt the archer's own arm
 SFX.stow = () => { nz({ dur: 0.2, f0: 700, f1: 1500, q: 1.2, gain: 0.14 }); tn({ dur: 0.08, f0: 210, f1: 150, gain: 0.12, delay: 0.1 }); };
@@ -4504,16 +4504,18 @@ function wearCharacter(id) {
   for (const k of Object.keys(hero)) delete hero[k];
   Object.assign(hero, CHARACTERS[id].build()); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
   if (hero.cloth) Object.assign(cloth, hero.cloth);
-  const full = P.hp / P.maxHp; P.char = id; P.maxHp = CHARACTERS[id].hp; P.hp = P.ghostHp = Math.round(full * P.maxHp);
+  if (xrActive) { hero.root.visible = false; vr.equip(); return keepHealth(id); }
+  keepHealth(id);
   if (P.state === 'attack' || P.state === 'draw') P.state = 'idle';
   setSwordInHand(P.drawn); setShieldOnArm(P.drawn); shieldArm.on = false; titleT = 0;
 }
+function keepHealth(id) { const full = P.hp / P.maxHp; P.char = id; P.maxHp = CHARACTERS[id].hp; P.hp = P.ghostHp = Math.round(full * P.maxHp); }
 // the player's choice: fetches the character if need be, and is remembered
 async function chooseCharacter(id, keep = true) {
   if (!CHARACTERS[id]) id = 'swordsman';
   settings.char = id; if (keep) saveSettings(); paintPicker(id);
   try { await CHARACTERS[id].load?.(); } catch (e) { if (settings.char === id) { settings.char = P.char; paintPicker(P.char); $('pickSay').textContent = 'Could not load. Try again.'; } return; }
-  if (settings.char === id && P.char !== id && !xrActive) wearCharacter(id);
+  if (settings.char === id && P.char !== id) wearCharacter(id);
   paintPicker(settings.char);
 }
 function paintPicker(id) {
@@ -5422,7 +5424,7 @@ function sortLayers() {
   }
   prepassList.length = 0;
   scene.traverse(o => {
-    if (!o.isMesh && !o.isPoints && !o.isLine) return;
+    if (!o.isMesh && !o.isPoints && !o.isLine && !o.isSprite) return;
     const m = o.material;
     if (o.isMesh && !m.transparent && !m.isShaderMaterial && m.depthWrite && m.depthTest && !m.userData.noPrepass) {
       let ch = false; for (let p = o; p; p = p.parent) if (p.userData.occluder) { ch = true; break; }
@@ -5571,7 +5573,7 @@ function tick(rdt, xrFrame) {
 
   if (game.state !== 'title') {
     updatePlayer(dt);
-    const tg = xrActive ? null : currentTarget(), cand = !xrActive && !tg && P.drawn && P.state !== 'dead' ? acquireLock() : null;
+    const tg = xrActive ? null : currentTarget(), cand = xrActive ? hero.aimAt : !tg && P.drawn && P.state !== 'dead' ? acquireLock() : null;
     for (const e of beasts) e.hl = e === tg ? 1 : e === cand ? 0.35 : 0;
     if (net.guest) net.follow(rdt); // the host runs them
     else if (!window.__freezeAI) for (const e of beasts) net.on ? net.drive(e, rdt) : e.update(dt); // (one player's hit stop doesn't hold up the others)
@@ -5631,6 +5633,9 @@ const vr = unseeded(() => {
   const mLeather = std(0x462d1c, 0.85, 0.05);
   const mIron = std(0x4b4d52, 0.72, 0.75, { roughnessMap: metalRough });
   const mSkin = std(0xb88462, 0.7, 0);
+  // the hands wear what the fighter wears: plate, the archer's leather, the wizard's blue sleeves
+  const GLOVE = [mSteel, mLeather, mIron].map(m => [m, m.color.getHex(), m.roughness, m.metalness]);
+  function dressHands() { GLOVE.forEach(([m, c, k, metal], i) => { const own = hero.glove?.[i]; m.color.setHex(own ?? c); m.roughness = own ? 0.9 : k; m.metalness = own ? 0 : metal; }); }
 
   // Standard WebXR hand joint order (25 joints per hand)
   const HAND_JOINTS = [
@@ -5949,7 +5954,7 @@ const vr = unseeded(() => {
 
   function updateSwordMount(rdt) {
     const dom = slotBySide(domHand());
-    swordMount.visible = P.drawn && P.state !== 'dead';
+    swordMount.visible = P.drawn && P.state !== 'dead' && !hero.ranged;
     if (!swordMount.visible) return;
     const isRight = domHand() === 'right';
     const joints = dom.fakeJoints || (dom.isHand ? dom.hand?.joints : null);
@@ -6000,6 +6005,39 @@ const vr = unseeded(() => {
     }
     shP.add(vF.set(-grip, 0, joints ? 0.035 : 0.012).applyQuaternion(shT)); // clear of the knuckles; its origin lies between the two straps
     shieldMount.position.lerp(shP, k); shieldMount.quaternion.slerp(shT, k);
+  }
+  // A fist in the rig's space, tracked or round a controller's handle: +Z up along what it holds, -Y out past the knuckles.
+  function readFist(side, out) {
+    const s = slotBySide(side), right = side === 'right', joints = s.fakeJoints || (s.isHand ? s.hand?.joints : null);
+    const wr = jointPos(joints?.['wrist'], jW), mid = jointPos(joints?.['middle-finger-phalanx-proximal'], jM), idx = jointPos(joints?.['index-finger-phalanx-proximal'], jI), pnk = jointPos(joints?.['pinky-finger-phalanx-proximal'], jP);
+    out.tracked = !!joints || s.isHand; out.seen = !out.tracked || !!(wr && mid && idx && pnk);
+    if (wr && mid && idx && pnk) {
+      shZ.subVectors(idx, pnk).normalize(); shY.subVectors(wr, mid).addScaledVector(shZ, -shZ.dot(shY)).normalize(); shX.crossVectors(shY, shZ);
+      out.p.lerpVectors(wr, mid, 0.8).addScaledVector(shX, right ? 0.022 : -0.022); out.q.setFromRotationMatrix(tmpM.makeBasis(shX, shY, shZ));
+    } else if (!out.tracked) {
+      readPose(s.grip, out.p, out.q); out.p.add(vF.set(right ? HANDLE.x : -HANDLE.x, HANDLE.y, HANDLE.z).applyQuaternion(out.q)); out.q.multiply(FIST);
+    }
+    const b = i => { const x = s.inputSource?.gamepad?.buttons?.[i]; return !!x && (x.pressed || x.value > 0.5); };
+    out.trigger = s.selectHeld || s.pinchHeld || b(0); out.grip = b(1); return out;
+  }
+  const FIST = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V3(-1, 0, 0), new V3(0, 1, 0), new V3(0, 0, -1)));
+  const fist = () => ({ p: new V3(), q: new THREE.Quaternion(), trigger: false, grip: false, tracked: false, seen: true });
+  const hold = { rig, dt: 0, main: fist(), other: fist(), ray: { o: new V3(), d: new V3() }, head: new V3(), look: new V3(), busy: false, tracked: false, aiming: false,
+    haptic: (who, v, ms) => haptic(who === 'both' ? 'both' : who === 'main' ? domHand() : offHand(), v, ms) };
+  // the bow or the staff (characters.js says what a hand does with it)
+  function updateHeld(dt) {
+    if (!hero.vr) return; const I = hold; I.dt = dt; rig.updateMatrixWorld(true);
+    readFist(domHand(), I.main); readFist(offHand(), I.other); getAimRay(domHand(), I.ray.o, I.ray.d); camWorldPos(I.head); camera.getWorldDirection(I.look);
+    I.busy = state.menuOpen || isDown(); I.tracked = I.main.tracked; I.aiming = state.tpAiming; hero.vr(hero, I);
+  }
+  // hangs whatever the fighter carries in the player's hands
+  function equip() {
+    for (const m of [swordPivot, shieldMount]) m.clear();
+    for (const o of [...rig.children]) if (o.userData.held) o.removeFromParent();
+    if (hero.ranged) { for (const o of [hero.sword, hero.ward]) if (o) { o.userData.held = true; rig.add(o); } hero.sword.scale.setScalar(1); }
+    else { swordPivot.add(hero.sword); hero.sword.position.set(0, 0, 0); hero.sword.quaternion.identity(); }
+    if (hero.shield) { shieldMove.t = 1; shieldMount.add(hero.shield); hero.shield.position.set(0, 0, 0); hero.shield.quaternion.identity(); }
+    dressHands(); state.hasPrevBlade = false; sortedFor = -1;
   }
   // Is the shield between him and this foe?
   function shieldToward(e) {
@@ -6117,7 +6155,7 @@ const vr = unseeded(() => {
     ctx.fillStyle = '#cfa84c'; ctx.fillRect(18, 72, (W - 36) * st, 16);
     ctx.fillStyle = 'rgba(234,223,200,0.75)'; ctx.font = '13px sans-serif';
     const mv = settings.vrMove === 'stick' ? 'STICK' : settings.vrMove === 'teleport' ? 'TELEPORT' : 'STICK + TP';
-    ctx.fillText(mv + ' · ' + (P.drawn ? 'BLADE OUT' : 'SHEATHED'), 18, 112);
+    ctx.fillText(hero.hint && P.drawn ? hero.hint : mv + ' · ' + (!P.drawn ? 'PUT AWAY' : 'BLADE OUT'), 18, 112);
     wristTex.needsUpdate = true;
   }
 
@@ -6170,7 +6208,8 @@ const vr = unseeded(() => {
     ctx.fillStyle = 'rgba(20,12,8,0.94)'; ctx.fillRect(16, 16, W - 32, H - 32);
     ctx.strokeStyle = '#d9b46a'; ctx.lineWidth = 4; ctx.strokeRect(16, 16, W - 32, H - 32);
     ctx.textAlign = 'center'; ctx.fillStyle = '#f3dcab'; ctx.font = 'bold 40px serif';
-    ctx.fillText(state.menuMode === 'fallen' ? 'YOU HAVE FALLEN' : 'PAUSED', W / 2, 76);
+    ctx.fillText(state.menuMode === 'fallen' ? 'YOU HAVE FALLEN' : 'PAUSED', W / 2, 72);
+    if (hero.hint && state.menuMode !== 'fallen') { ctx.font = '17px sans-serif'; ctx.fillStyle = '#e8d8b8'; ctx.fillText(hero.hint, W / 2, 102); }
     if (state.menuMode === 'fallen') {
       ctx.font = '22px sans-serif'; ctx.fillStyle = '#e8d8b8';
       ctx.fillText('Reached round ' + toRoman(game.round), W / 2, 122);
@@ -6183,12 +6222,13 @@ const vr = unseeded(() => {
       const tnLabel = settings.vrTurn === 'smooth' ? 'Smooth Turn' : 'Snap Turn (30°)';
       const hdLabel = settings.vrHand === 'left' ? 'Left Hand' : 'Right Hand';
       menuButtons = [
-        { id: 'resume', label: 'Resume', y: 108, h: 54, main: true },
-        { id: 'move', label: 'Move: ' + mvLabel, y: 174, h: 50 },
-        { id: 'turn', label: 'Turn: ' + tnLabel, y: 234, h: 50 },
-        { id: 'hand', label: 'Sword: ' + hdLabel, y: 294, h: 50 },
-        { id: 'restart', label: net.guest ? 'Only the host restarts' : 'Restart', y: 356, h: 50 },
-        { id: 'exit', label: 'Exit VR', y: 416, h: 50 },
+        { id: 'resume', label: 'Resume', y: 118, h: 50, main: true },
+        { id: 'move', label: 'Move: ' + mvLabel, y: 176, h: 44 },
+        { id: 'turn', label: 'Turn: ' + tnLabel, y: 228, h: 44 },
+        { id: 'hand', label: 'Weapon: ' + hdLabel, y: 280, h: 44 },
+        { id: 'who', label: 'Fighter: ' + (CHARACTERS[settings.char] || CHARACTERS[P.char]).name + (settings.char !== P.char ? '…' : ''), y: 332, h: 44 },
+        { id: 'restart', label: net.guest ? 'Only the host restarts' : 'Restart', y: 384, h: 44 },
+        { id: 'exit', label: 'Exit VR', y: 436, h: 44 },
       ];
     }
     menuButtons.forEach((b, i) => {
@@ -6233,6 +6273,8 @@ const vr = unseeded(() => {
     } else if (id === 'hand') {
       settings.vrHand = settings.vrHand === 'left' ? 'right' : 'left';
       saveSettings(); state.hasPrevBlade = false; drawMenu();
+    } else if (id === 'who') {
+      const order = Object.keys(CHARACTERS); chooseCharacter(order[(order.indexOf(settings.char) + 1) % order.length]).then(() => { if (state.menuOpen) drawMenu(); }); drawMenu();
     } else if (id === 'exit') {
       if (state.session) state.session.end?.().catch?.(() => {});
       else simulateExit();
@@ -6304,7 +6346,7 @@ const vr = unseeded(() => {
       if (btnHit(dom, 0) || btnHit(off, 0)) state.menuClickPending = domHand();
       if (state.menuMode === 'fallen' && (btnHit(dom, 4) || btnHit(off, 4))) activateMenuBtn('again');
       for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
-      updateSwordMount(rdt); updateShieldMount(rdt);
+      updateSwordMount(rdt); updateShieldMount(rdt); updateHeld(rdt);
       updateMenuRay();
       return;
     }
@@ -6363,7 +6405,7 @@ const vr = unseeded(() => {
 
     // Action buttons: Y draws/sheathes, A or off-hand grip steps back / gets up
     if (btnHit(off, 5)) {
-      P.drawn = !P.drawn; (P.drawn ? SFX.draw : SFX.sheath)();
+      P.drawn = !P.drawn; (hero.ranged ? SFX.stow : P.drawn ? SFX.draw : SFX.sheath)();
       state.hasPrevBlade = false;
     }
     if ((btnHit(dom, 4) || btnHit(off, 1)) && !isDown()) {
@@ -6377,8 +6419,10 @@ const vr = unseeded(() => {
 
     // Teleport aim / release
     if (allowTp && P.state !== 'dead') {
-      const offAim = btnState(off, 0) || off.selectHeld || off.pinchHeld || (mode === 'teleport' && ly < -0.5);
-      const domAim = mode === 'both' && ry < -0.65;
+      // a bare hand closed round the bow always looks pinched, so there the other hand's pinch teleports, away from the string
+      const bow = hero.vrOff && P.drawn, bare = bow && off.isHand, drawing = !!hero.inVR?.string;
+      const offAim = !drawing && !bare && (btnState(off, 0) || off.selectHeld || off.pinchHeld || (mode === 'teleport' && ly < -0.5));
+      const domAim = !drawing && ((mode === 'both' && ry < -0.65) || (bare && dom.pinchHeld && (state.tpAiming || hold.main.p.distanceTo(hold.other.p) > 0.5)));
       const wantAim = offAim || domAim;
       if (wantAim) {
         state.tpAiming = true; state.tpByDom = !offAim && domAim;
@@ -6391,7 +6435,7 @@ const vr = unseeded(() => {
 
     // Sync rig to player world XZ immediately for controller & sword placement
     syncRigTransform();
-    updateSwordMount(rdt); updateShieldMount(rdt);
+    updateSwordMount(rdt); updateShieldMount(rdt); updateHeld(rdt);
 
     for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
   }
@@ -6420,7 +6464,7 @@ const vr = unseeded(() => {
       P.t += dt; state.downDip = damp(state.downDip, 0.55, 4, dt);
     } else {
       state.downDip = damp(state.downDip, 0, 10, dt);
-      if (P.stDelay <= 0) P.st = Math.min(P.maxSt, P.st + 32 * dt);
+      if (P.stDelay <= 0) P.st = Math.min(P.maxSt, P.st + (hero.warding ? 6 : 32) * dt);
     }
     P.vel.x = damp(P.vel.x, state.moveVel.x, 10, dt);
     P.vel.z = damp(P.vel.z, state.moveVel.z, 10, dt);
@@ -6434,7 +6478,7 @@ const vr = unseeded(() => {
   // Swept blade collision + active physical parry after beast positions are updated
   function postPhysics(dt, rdt) {
     syncRigTransform();
-    if (!P.drawn || P.state === 'dead' || state.menuOpen) { state.hasPrevBlade = false; return; }
+    if (!P.drawn || P.state === 'dead' || state.menuOpen || hero.ranged) { state.hasPrevBlade = false; return; }
     hero.swordBase.getWorldPosition(currBase);
     hero.swordTip.getWorldPosition(currTip);
     hero.swordMid.getWorldPosition(currMid);
@@ -6526,6 +6570,8 @@ const vr = unseeded(() => {
     if (!xrActive || !P.drawn || isDown() || state.menuOpen) return false;
     if (shieldToward(e)) return 'shield';
     const hmd = camWorldPos(vA);
+    if (hero.ward) { hero.ward.getWorldPosition(vB); return !!hero.warding && Math.abs(angWrap(Math.atan2(vB.x - hmd.x, vB.z - hmd.z) - yawTo(hmd, e.pos))) < 1.1 && 'ward'; }
+    if (hero.inVR?.string) return false; // an archer drawing his bow has no hand free to parry
     hero.swordMid.getWorldPosition(vB);
     hero.swordBase.getWorldPosition(vC);
     hero.swordTip.getWorldPosition(vD);
@@ -6547,10 +6593,10 @@ const vr = unseeded(() => {
     else { readPose(off.grip, hudPos, hudQ); wristHUD.position.copy(hudPos).add(vB.set(0, 0.08, 0)); }
     if (shieldMount.visible && hasShield()) wristHUD.position.addScaledVector(rig.worldToLocal(camWorldPos(vA)).sub(wristHUD.position).normalize(), 0.13); // in front of the shield's straps
     wristHUD.lookAt(camWorldPos(vA));
-    wristHUD.visible = !state.menuOpen;
+    wristHUD.visible = !state.menuOpen && !hero.inVR?.string; // (not in the line of an arrow)
     if ((state.wristT -= dt) <= 0) {
       state.wristT = 0.066;
-      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${game.round}|${P.combo}|${settings.vrMove}|${P.drawn}`;
+      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${game.round}|${P.combo}|${settings.vrMove}|${P.drawn}|${P.char}`;
       if (key !== state.wristKey) { state.wristKey = key; drawWristHUD(); }
     }
 
@@ -6593,7 +6639,6 @@ const vr = unseeded(() => {
   }
 
   function onSessionStart(session = null) {
-    if (hero.ranged) wearCharacter('swordsman'); // in a headset the sword is in your own hand: for now only he fights there
     xrActive = true; state.active = true; state.session = session; state.menuOpen = false;
     sortedFor = -1;
     if (paused) { paused = false; $('pause').classList.add('hidden'); }
@@ -6608,9 +6653,7 @@ const vr = unseeded(() => {
     camera.position.set(0, 1.6, 0);
     camera.quaternion.identity();
     camera.add(vigQuad);
-    swordPivot.add(hero.sword); hero.sword.position.set(0, 0, 0); hero.sword.quaternion.identity();
-    swordMount.visible = true;
-    if (hero.shield) { shieldMove.t = 1; shieldMount.add(hero.shield); hero.shield.position.set(0, 0, 0); hero.shield.quaternion.identity(); }
+    equip(); swordMount.visible = !hero.ranged;
     // Place default controller grip pose forward-right so sword starts in front of player even without tracked input
     const dom = slotBySide(domHand()), off = slotBySide(offHand());
     dom.handedness = domHand(); off.handedness = offHand();
@@ -6638,7 +6681,7 @@ const vr = unseeded(() => {
     for (const o of popPool) { o.active = false; o.sp.visible = false; }
     camera.remove(vigQuad);
     rig.remove(camera);
-    hero.root.visible = true; if (settings.char !== P.char) chooseCharacter(settings.char, false);
+    hero.root.visible = true; if (hero.ranged) cast.leaveVR(hero);
     shieldMount.visible = false; setSwordInHand(P.drawn, false); setShieldOnArm(P.drawn, false);
     camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
@@ -6726,7 +6769,7 @@ const vr = unseeded(() => {
     refreshMenu: () => { if (state.menuOpen) drawMenu(); },
     reset, enter, checkSupport,
     simulateEnter, simulateExit, simulateHandPose, simulateSwordSwipe,
-    simulateStick, simulateTeleportAim, simulateTeleportCommit, simulateParryCheck,
+    simulateStick, simulateTeleportAim, simulateTeleportCommit, simulateParryCheck, equip, hold,
     computeTeleportArc, computeHandSwordPose,
     get tpLine() { return tpLine; }, get tpRing() { return tpRing; },
   };
