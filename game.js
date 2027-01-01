@@ -2472,6 +2472,12 @@ const SFX = {
     [640, 1490, 2380, 3720].forEach((f, i) => tn({ dur: 0.55 - i * 0.09, f0: f * rand(0.97, 1.03), f1: f * 0.985, gain: 0.16 / (i + 1) + 0.04, attack: 0.002 }));
     nz({ dur: 0.08, type: 'highpass', f0: 2500, f1: 5200, gain: 0.35 });
   },
+  // a beak on the shield: a knock of oak, the boards' dull boom, and a short ring of the iron
+  shield(heavy) {
+    tn({ dur: 0.16, f0: 190, f1: 92, gain: heavy ? 0.5 : 0.34, attack: 0.002 }); tn({ dur: 0.09, f0: 430, f1: 250, gain: 0.16, attack: 0.001 });
+    nz({ dur: 0.07, type: 'bandpass', f0: 900, f1: 380, gain: heavy ? 0.75 : 0.5 });
+    [870, 2050].forEach((f, i) => tn({ dur: 0.22 - i * 0.07, f0: f * rand(0.97, 1.03), f1: f * 0.98, gain: 0.05 / (i + 1), attack: 0.002 }));
+  },
   // the beast calls take a pan (-1 left .. 1 right, from Beast.pan()) so a bird off-screen can be heard on its side
   screech(p = 1, pan = 0) {
     tn({ dur: 0.65, type: 'sawtooth', f0: 1150 * p, f1: 480 * p, gain: 0.2, lp: 2600, vib: 90, vibF: 31, pan });
@@ -2650,6 +2656,8 @@ const POSE = {
   spinA: pose({ spine: [0.1, -0.35, 0], neck: [0, 0.3, 0], rSh: [-0.15, 0, -1.5], rEl: [-0.08, 0, 0], rHa: [0.05, 0, 0], lSh: [-0.2, 0, 1.1], lEl: [-0.5, 0, 0], lHip: [-0.35, 0, 0.14], lKn: [0.55, 0, 0], rHip: [0.25, 0, -0.14], rKn: [0.5, 0, 0], hy: -0.14 }),
   spinS: pose({ spine: [0.28, -1.1, 0], neck: [-0.1, 0.95, 0], rSh: [-0.4, 0, -1.45], rEl: [-0.05, 0, 0], rHa: [0.3, 0, 0], lSh: [-0.7, 0, 0.5], lEl: [-0.9, 0, 0], lHip: [-0.75, 0, 0.08], lKn: [0.85, 0, 0], rHip: [0.45, 0, -0.08], rKn: [0.4, 0, 0], hy: -0.2 }),
   block: pose({ spine: [0.12, 0.15, 0], neck: [-0.05, -0.15, 0], rSh: [-1.25, 0, 0.25], rEl: [-1.25, 0, 0], rHa: [0.65, 1.35, 0], lSh: [-1.0, 0, 0.1], lEl: [-1.4, 0, 0], lHip: [-0.5, 0, 0.06], lKn: [0.68, 0, 0], rHip: [0.42, 0, -0.08], rKn: [0.1, 0, 0], hy: -0.1 }),
+  // behind the shield: the left arm is set by `holdShield`, the sword waits low at his right, ready to answer
+  shieldBlock: pose({ spine: [0.2, -0.12, 0], neck: [-0.1, 0.1, 0], rSh: [-0.1, 0, -0.42], rEl: [-1.35, 0, 0], rHa: [0.55, 0.1, 0], lSh: [-1.0, 0, 0.1], lEl: [-1.4, 0, 0], lHip: [-0.55, 0, 0.06], lKn: [0.76, 0, 0], rHip: [0.42, 0, -0.08], rKn: [0.14, 0, 0], hy: -0.12 }),
   hurt: pose({ spine: [-0.45, 0, 0.15], neck: [-0.4, 0, 0], rSh: [-0.2, 0, -0.6], rEl: [-0.6, 0, 0], lSh: [-0.1, 0, 0.7], lEl: [-0.4, 0, 0], lHip: [0.2, 0, 0], lKn: [0.4, 0, 0], rHip: [-0.3, 0, 0], rKn: [0.5, 0, 0], hy: -0.08 }),
   jumpUp: pose({ spine: [0.12, 0, 0], neck: [-0.1, 0, 0], rSh: [-0.7, 0, -0.45], rEl: [-0.9, 0, 0], lSh: [-0.6, 0, 0.5], lEl: [-0.8, 0, 0], lHip: [-1.0, 0, 0.05], lKn: [1.4, 0, 0], rHip: [-0.35, 0, -0.05], rKn: [0.7, 0, 0], hy: -0.02 }),
   jumpDown: pose({ spine: [0.05, 0, 0], neck: [0.05, 0, 0], rSh: [-0.35, 0, -0.6], rEl: [-0.6, 0, 0], lSh: [-0.25, 0, 0.65], lEl: [-0.5, 0, 0], lHip: [-0.55, 0, 0.06], lKn: [0.75, 0, 0], rHip: [-0.4, 0, -0.06], rKn: [0.6, 0, 0], hy: 0 }),
@@ -3116,6 +3124,71 @@ function setSwordInHand(inHand, ease = false) {
 function easeSword(dt) {
   const w = swordMove; w.t = Math.min(1, w.t + dt / 0.2); const e = w.t * w.t * (3 - 2 * w.t);
   hero.sword.position.lerpVectors(w.pos, w.home, e); hero.sword.quaternion.slerpQuaternions(w.rot, noTurn, e);
+}
+
+// ---- the swordsman's shield (tools/build_shield.py -> models/shield.glb, from the drawings in art/shield). Sheathed it hangs
+// on his back; with the sword out it is strapped to his left forearm. Its own axes: +Z out of the front, +Y up, and the
+// forearm along X through its origin, the elbow on the +X side. A character without one hides it (hero.shield.visible = false).
+const SHIELD = {
+  back: { at: new V3(-0.05, 0.085, -0.185), turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.06, Math.PI, 0.1)) },
+  arm: { at: new V3(0, -0.162, 0), turn: new THREE.Quaternion() },
+  // how he holds it, in his own frame (+Z ahead, +X his left): where the elbow goes from the shoulder, how far the shield is
+  // turned out to his left, and how far its top leans back
+  guard: { elbow: new V3(0.1, -0.6, 0.79).normalize(), out: 0.05, lean: 0.08 },
+  carry: { elbow: new V3(0.28, -0.9, 0.24).normalize(), out: 0.62, lean: 0.12 },
+  swing: { elbow: new V3(0.5, -0.85, 0.02).normalize(), out: 1.05, lean: 0.1 },
+};
+{ // the front faces back and outward from a bent arm, so that raising it before the chest needs no twist of the forearm
+  const a = 0.96, n = new V3(Math.cos(a), 0, -Math.sin(a)), x = new V3(0, 1, 0);
+  SHIELD.arm.at.addScaledVector(n, 0.042); // clear of the elbow cup
+  SHIELD.arm.turn.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new V3().crossVectors(n, x), n));
+}
+async function loadShield() {
+  const loader = new THREE.TextureLoader(), T = {};
+  const [g] = await Promise.all([new GLTFLoader().loadAsync('models/shield.glb'), ...['color', 'normal', 'metal'].map(async n => {
+    const t = await loader.loadAsync(`textures/shield-${n}.jpg`); t.flipY = false; t.anisotropy = 8; if (n === 'color') t.colorSpace = THREE.SRGBColorSpace; T[n] = t;
+  })]);
+  const mat = std(0xffffff, 1, 0.8, { map: T.color, normalMap: T.normal, normalScale: new THREE.Vector2(1, -1), roughnessMap: T.metal, metalnessMap: T.metal, envMapIntensity: 0.55 });
+  const o = new THREE.Group(), m = g.scene.getObjectByName('Shield'); o.name = 'HeroShield'; m.material = mat; m.castShadow = m.receiveShadow = true; o.add(m);
+  o.userData.grip = m.userData.grip; return o;
+}
+const hasShield = () => !!hero.shield && hero.shield.visible;
+const shieldMove = { t: 1, arm: false, pos: new V3(), rot: new THREE.Quaternion() }, shieldArm = { on: false, sh: new THREE.Quaternion(), el: new THREE.Quaternion() };
+// Moves the shield between his back and his arm; with `ease` it glides there, as the sword does.
+function setShieldOnArm(onArm, ease = false) {
+  const o = hero.shield, w = shieldMove; if (!o) return;
+  const parent = onArm ? hero.j.lEl : hero.j.spine;
+  if (ease) { hero.root.updateMatrixWorld(true); swordM.copy(parent.matrixWorld).invert().multiply(o.matrixWorld).decompose(w.pos, w.rot, swordS); }
+  parent.add(o); w.arm = onArm; w.t = ease ? 0 : 1; easeShield(0);
+}
+const shieldOut = new V3();
+function easeShield(dt) {
+  const w = shieldMove, o = hero.shield, home = w.arm ? SHIELD.arm : SHIELD.back; if (!o) return;
+  w.t = Math.min(1, w.t + dt / 0.3); const e = w.t * w.t * (3 - 2 * w.t);
+  o.position.lerpVectors(w.pos, home.at, e); o.quaternion.slerpQuaternions(w.rot, home.turn, e);
+  if (w.t < 1) { // round his shoulder, not through him
+    o.updateWorldMatrix(true, false); const a = Math.sin(Math.PI * e) * 0.3, y = hero.root.rotation.y;
+    shieldOut.set(Math.cos(y), 0, -Math.sin(y)).multiplyScalar(a).applyQuaternion(o.parent.getWorldQuaternion(new THREE.Quaternion()).invert()); o.position.add(shieldOut);
+  }
+}
+// Sets the left arm so that the shield faces where `h` says, whatever the chest is doing. The elbow only bends: what is left
+// over of the turn goes into the forearm. Runs after applyHero, and eases in and out of its poses.
+const shA = new V3(), shB = new V3(), shC = new V3(), shD = new V3(), shM = new THREE.Matrix4(), shQ = new THREE.Quaternion(), shS = new THREE.Quaternion(), shE = new THREE.Quaternion(), shInv = new THREE.Quaternion();
+SHIELD.arm.inv = SHIELD.arm.turn.clone().invert();
+function holdShield(h, k, dt) {
+  const { lSh, lEl, spine, hips } = hero.j, a = shieldArm;
+  if (!h) { a.on = false; return; }
+  if (!a.on) { a.on = true; a.sh.copy(lSh.quaternion); a.el.copy(lEl.quaternion); }
+  // the shield's own axes in his frame: front, then along the forearm to the elbow, then up; from them the forearm's turn
+  shA.set(Math.sin(h.out) * Math.cos(h.lean), Math.sin(h.lean), Math.cos(h.out) * Math.cos(h.lean)); shB.set(Math.cos(h.out), 0, -Math.sin(h.out)); shC.crossVectors(shA, shB);
+  shE.setFromRotationMatrix(shM.makeBasis(shB, shC, shA)).multiply(SHIELD.arm.inv);
+  // the upper arm points at the elbow, turned so that the elbow bends like a hinge towards the fist
+  shC.copy(h.elbow).negate(); shD.copy(shB).negate().addScaledVector(h.elbow, shB.dot(h.elbow)).normalize(); shA.crossVectors(shC, shD);
+  shS.setFromRotationMatrix(shM.makeBasis(shA, shC, shD));
+  shInv.copy(hips.quaternion).multiply(spine.quaternion).invert();
+  const e = 1 - Math.exp(-k * dt);
+  a.el.slerp(shQ.copy(shS).invert().multiply(shE), e); a.sh.slerp(shS.premultiply(shInv), e);
+  lSh.quaternion.copy(a.sh); lEl.quaternion.copy(a.el);
 }
 
 const P = {
@@ -3664,18 +3737,21 @@ function hitPlayer(e, dmg, heavy) {
   let guardBroken = false;
   const dir = new V3(P.pos.x - e.pos.x, 0, P.pos.z - e.pos.z).normalize();
   hero.root.updateMatrixWorld(true);
-  if ((P.state === 'block' || vr.isGuardingToward(e)) && facing) {
-    const cost = heavy ? 38 : 16;
-    const sp = hero.swordMid.getWorldPosition(new V3());
+  const vrGuard = xrActive && facing ? vr.isGuardingToward(e) : false;
+  if ((P.state === 'block' || vrGuard) && facing) {
+    // the shield takes a blow for much less than the bare blade does
+    const shield = hasShield() && (!xrActive || vrGuard === 'shield'), cost = shield ? (heavy ? 26 : 10) : heavy ? 38 : 16;
+    const sp = (shield ? hero.shield : hero.swordMid).getWorldPosition(new V3()); if (shield) sp.addScaledVector(dir, -0.14);
+    const guardHand = xrActive && shield ? vr.offHand() : vr.domHand();
     if (P.st >= cost) {
-      P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
+      P.st -= cost; P.stDelay = 0.8; shield ? SFX.shield(heavy) : SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
       if (heavy) Marks.scuff(P.pos.x + dir.x * 0.4, P.pos.z + dir.z * 0.4, Math.atan2(dir.x, dir.z), 1);
-      P.vel.copy(dir).multiplyScalar(heavy ? 5 : 2); hitStop = heavy ? 0.12 : 0.08; popText(sp, 'PARRY', 'block');
-      if (xrActive) vr.haptic(vr.domHand(), heavy ? 0.9 : 0.55, heavy ? 140 : 80);
+      P.vel.copy(dir).multiplyScalar((heavy ? 5 : 2) * (shield ? 0.7 : 1)); hitStop = heavy ? 0.12 : 0.08; popText(sp, shield ? 'BLOCKED' : 'PARRY', 'block');
+      if (xrActive) vr.haptic(guardHand, heavy ? 0.9 : 0.55, heavy ? 140 : 80);
       e.onBlocked(heavy); return true;
     }
-    P.st = 0; SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
-    if (xrActive) vr.haptic(vr.domHand(), 1, 160);
+    P.st = 0; shield ? SFX.shield(true) : SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
+    if (xrActive) vr.haptic(guardHand, 1, 160);
     guardBroken = true;
   }
   // a moment of mercy after a hit: until he has his feet again and a beat to answer, another bird can't cut in, or a
@@ -3826,14 +3902,14 @@ function updatePlayer(dt) {
       desired.addScaledVector(fwdV, f).addScaledVector(rightV, s * 0.9);
       if (desired.length() > 1) desired.normalize();
       desired.multiplyScalar(speed);
-      if (P.state === 'block') { tp = POSE.block; k = 22; }
+      if (P.state === 'block') { tp = hasShield() ? POSE.shieldBlock : POSE.block; k = 22; }
       else tp = P.drawn ? POSE.stance : POSE.relaxed;
       moving = true;
       break;
     }
     case 'draw': {
       P.t += dt;
-      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); (P.drawn ? SFX.draw : SFX.sheath)(); }
+      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); setShieldOnArm(P.drawn, true); (P.drawn ? SFX.draw : SFX.sheath)(); }
       // drawing, the hand pulls the blade clear; sheathing, it stays on the hilt until the blade is home
       const reach = P.t < (P.sheathing ? 0.42 : 0.28);
       tp = reach ? POSE.draw : P.sheathing ? POSE.relaxed : P.t < 0.38 ? POSE.drawOut : POSE.stance; k = reach ? 20 : 16;
@@ -4027,6 +4103,9 @@ function updatePlayer(dt) {
     P.pain = Math.max(0, P.pain - dt * (dead ? 0.5 : 1.1));
   } else if (P.state === 'dead') hero.root.rotation.z = damp(hero.root.rotation.z, 0, 3, dt);
   applyHero(tp, k, dt); if (swordMove.t < 1) easeSword(dt);
+  const limp = isDown() || P.state === 'hurt' || (P.pain || 0) > 0.6;
+  holdShield(hasShield() && shieldMove.arm && !limp ? SHIELD[P.state === 'block' ? 'guard' : P.state === 'attack' ? 'swing' : 'carry'] : null, P.state === 'block' ? 20 : 11, dt);
+  if (shieldMove.t < 1) easeShield(dt);
 
   if (P.state !== 'block' && P.state !== 'attack' && P.state !== 'dodge' && P.stDelay <= 0) P.st = Math.min(P.maxSt, P.st + 32 * dt);
   if (P.state === 'block') P.st = Math.min(P.maxSt, P.st + 6 * dt);
@@ -4143,7 +4222,7 @@ function quitToTitle() {
   resetHero();
   for (const e of beasts) e.dispose();
   beasts.length = 0; lockTarget = null;
-  P.drawn = false; setSwordInHand(false);
+  P.drawn = false; setSwordInHand(false); setShieldOnArm(false);
   game.state = 'title'; game.round = game.victoryT = game.healLeft = 0; game.msgT = 1e-6; // the next step clears any message
   pressed.clear();
   showOverlay('title');
@@ -5135,17 +5214,14 @@ const vr = unseeded(() => {
   const swordMount = new THREE.Group(); swordMount.visible = false; rig.add(swordMount);
   const swordPivot = new THREE.Group(); swordMount.add(swordPivot);
 
-  // Controller sword angle: both hero.glb and primitive hero have blade along +Z, cutting edges along ±X, flat along ±Y.
-  // Align blade closely with the hilt/controller handle (+Y) with a natural ~24° forward handshake cant toward -Z.
-  const ALPHA = 1.15;
-  const ctrlSwordQuat = new THREE.Quaternion().setFromRotationMatrix(
-    new THREE.Matrix4().makeBasis(
-      new V3(0, Math.cos(ALPHA), Math.sin(ALPHA)),
-      new V3(1, 0, 0),
-      new V3(0, Math.sin(ALPHA), -Math.cos(ALPHA))
-    )
-  );
-  const ctrlSwordPos = new V3(0, -0.01, 0);
+  // Everything held in a controller is placed in WebXR's grip space: -Z runs along the handle towards the thumb, +Y back
+  // towards the forearm, and the back of the hand faces +X (right) or -X (left). On the Quest's Touch controllers the plastic
+  // handle lies within 2.5 degrees of that Z axis (measured on Meta's models in @webxr-input-profiles), its middle 11 mm to the
+  // palm's side and 3 cm down. So the hilt goes straight along it, blade out past the thumb, an edge leading from the knuckles.
+  const HANDLE = { x: 0.011, y: 0.001, z: 0.03 };
+  const ctrlSwordQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V3(0, 1, 0), new V3(1, 0, 0), new V3(0, 0, -1)));
+  const HAND_CANT = 1.15; // tracked bare hands: how far the blade leans from the forearm's line towards the thumb's side (pi/2 = square)
+  const shieldMount = new THREE.Group(); shieldMount.visible = false; rig.add(shieldMount);
 
   // Procedural medieval materials reused across gauntlets and tracked hands
   const mSteel = std(0xb4bcc6, 0.5, 0.9, { roughnessMap: metalRough, envMapIntensity: 0.65 });
@@ -5177,13 +5253,19 @@ const vr = unseeded(() => {
   const knuckleGeo = new THREE.BoxGeometry(0.078, 0.028, 0.024);
 
   function buildGauntlet() {
-    const g = new THREE.Group();
+    const root = new THREE.Group(), g = new THREE.Group(); root.add(g); root.userData.glove = g;
     const cuff = new THREE.Mesh(bracerGeo, mSteel); cuff.rotation.x = Math.PI / 2; cuff.position.set(0, -0.01, 0.1); g.add(cuff);
     const fist = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.064, 0.085), mLeather); fist.position.set(0, -0.01, 0.0); g.add(fist);
     const plate = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.022, 0.062), mSteel); plate.position.set(0, 0.022, -0.005); g.add(plate);
     const kn = new THREE.Mesh(knuckleGeo, mIron); kn.position.set(0, 0.016, -0.036); g.add(kn);
-    g.visible = false;
-    return g;
+    root.visible = false;
+    return root;
+  }
+  // turns a gauntlet to the hand it is on: its plate to the back of the hand, its cuff down the forearm
+  function fitGauntlet(s) {
+    const g = s.gauntlet.userData.glove, side = s.handedness; if (!side || g.userData.side === side) return;
+    g.userData.side = side; const k = side === 'left' ? -1 : 1, a = 0.35, z = new V3(0, Math.cos(a), Math.sin(a)), y = new V3(k, 0, 0);
+    g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V3().crossVectors(y, z), y, z)); g.position.set(HANDLE.x * k, 0, 0.012);
   }
 
   function buildTrackedHand() {
@@ -5395,7 +5477,7 @@ const vr = unseeded(() => {
     if (!wrist || !idx || !mid || !pnk) return false;
     vA.subVectors(mid, wrist).normalize(); // vFwd (wrist -> knuckle)
     vB.subVectors(idx, pnk).normalize();   // vAcross (pinky -> index, hilt axis)
-    vC.copy(vA).multiplyScalar(Math.cos(ALPHA)).addScaledVector(vB, Math.sin(ALPHA)).normalize(); // zAxis (blade +Z)
+    vC.copy(vA).multiplyScalar(Math.cos(HAND_CANT)).addScaledVector(vB, Math.sin(HAND_CANT)).normalize(); // zAxis (blade +Z)
     vD.crossVectors(vA, vB).normalize();   // back-of-hand normal
     if (!isRight) vD.negate();
     outPos.lerpVectors(wrist, mid, 0.72).addScaledVector(vD, -0.022);
@@ -5424,7 +5506,7 @@ const vr = unseeded(() => {
     const wrPos = jointPos(joints?.['wrist'], jW);
     const showHand = (s.isHand || !!s.fakeJoints) && !!wrPos;
     hm.group.visible = showHand;
-    s.gauntlet.visible = !showHand && !!s.inputSource && !s.isHand;
+    s.gauntlet.visible = !showHand && !!s.inputSource && !s.isHand; fitGauntlet(s);
     if (!showHand) return;
     for (const name of HAND_JOINTS) {
       const p = jointPos(joints[name], jI), m = hm.spheres[name];
@@ -5488,9 +5570,41 @@ const vr = unseeded(() => {
     } else {
       dom.hasHandPose = false;
       readPose(dom.grip, swordMount.position, swordMount.quaternion);
-      swordPivot.position.copy(ctrlSwordPos);
+      swordPivot.position.set(isRight ? HANDLE.x : -HANDLE.x, HANDLE.y, HANDLE.z);
       swordPivot.quaternion.copy(ctrlSwordQuat);
     }
+  }
+
+  // The shield on the other hand: the fist holds its front strap, upright along the handle, and it faces where the back of the
+  // hand does, the elbow behind its far side. So a forearm laid across the chest puts it between him and the bird.
+  const shX = new V3(), shY = new V3(), shZ = new V3(), shP = new V3(), shT = new THREE.Quaternion();
+  function updateShieldMount(rdt) {
+    shieldMount.visible = P.drawn && P.state !== 'dead';
+    if (!hero.shield || !shieldMount.visible) return;
+    const off = slotBySide(offHand()), right = offHand() === 'right', grip = (hero.shield.userData.grip || 0.11) * (right ? 1 : -1);
+    const joints = off.fakeJoints || (off.isHand ? off.hand?.joints : null);
+    const wr = jointPos(joints?.['wrist'], jW), mid = jointPos(joints?.['middle-finger-phalanx-proximal'], jM), idx = jointPos(joints?.['index-finger-phalanx-proximal'], jI), pnk = jointPos(joints?.['pinky-finger-phalanx-proximal'], jP);
+    let k = 1;
+    if (wr && mid && idx && pnk) {
+      shX.subVectors(mid, wr).normalize(); shY.subVectors(idx, pnk).normalize(); shZ.crossVectors(shX, shY).normalize();
+      if (!right) { shZ.negate(); shX.negate(); } // front = back of the hand, X towards the elbow (right hand: away from it)
+      shP.lerpVectors(wr, mid, 0.8).addScaledVector(shZ, -0.02); k = 1 - Math.exp(-30 * Math.max(rdt, 1 / 120));
+      tmpM.makeBasis(shX, shY.crossVectors(shZ, shX), shZ); shT.setFromRotationMatrix(tmpM);
+    } else if (off.isHand) return; // lost sight of the hand: it stays where it was
+    else {
+      readPose(off.grip, shP, shT);
+      tmpM.makeBasis(shX.set(0, right ? -1 : 1, 0), shY.set(0, 0, -1), shZ.set(right ? 1 : -1, 0, 0)); shP.add(vF.set(right ? HANDLE.x : -HANDLE.x, HANDLE.y, 0.01).applyQuaternion(shT)); shT.multiply(tmpQ2.setFromRotationMatrix(tmpM));
+    }
+    shP.add(vF.set(-grip, 0, joints ? 0.035 : 0.012).applyQuaternion(shT)); // clear of the knuckles; its origin lies between the two straps
+    shieldMount.position.lerp(shP, k); shieldMount.quaternion.slerp(shT, k);
+  }
+  // Is the shield between him and this foe?
+  function shieldToward(e) {
+    if (!hasShield() || !shieldMount.visible) return false;
+    shieldMount.updateWorldMatrix(true, false); shZ.setFromMatrixColumn(shieldMount.matrixWorld, 2); shP.setFromMatrixPosition(shieldMount.matrixWorld);
+    const hmd = camWorldPos(vA), h = shP.y - groundH(P.pos.x, P.pos.z), fx = e.pos.x - hmd.x, fz = e.pos.z - hmd.z, d = Math.hypot(fx, fz) || 1e-3;
+    if (h < 0.55 || h > 1.95 || (shZ.x * fx + shZ.z * fz) / d < 0.5) return false;
+    return Math.abs(angWrap(Math.atan2(shP.x - hmd.x, shP.z - hmd.z) - Math.atan2(fx, fz))) < 1.0;
   }
 
   function computeTeleportArc(origin, dir) {
@@ -5786,7 +5900,7 @@ const vr = unseeded(() => {
       if (btnHit(dom, 0) || btnHit(off, 0)) state.menuClickPending = domHand();
       if (state.menuMode === 'fallen' && (btnHit(dom, 4) || btnHit(off, 4))) activateMenuBtn('again');
       for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
-      updateSwordMount(rdt);
+      updateSwordMount(rdt); updateShieldMount(rdt);
       updateMenuRay();
       return;
     }
@@ -5873,7 +5987,7 @@ const vr = unseeded(() => {
 
     // Sync rig to player world XZ immediately for controller & sword placement
     syncRigTransform();
-    updateSwordMount(rdt);
+    updateSwordMount(rdt); updateShieldMount(rdt);
 
     for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
   }
@@ -6006,6 +6120,7 @@ const vr = unseeded(() => {
 
   function isGuardingToward(e) {
     if (!xrActive || !P.drawn || isDown() || state.menuOpen) return false;
+    if (shieldToward(e)) return 'shield';
     const hmd = camWorldPos(vA);
     hero.swordMid.getWorldPosition(vB);
     hero.swordBase.getWorldPosition(vC);
@@ -6017,7 +6132,7 @@ const vr = unseeded(() => {
     if (d < 0.2 || d > 1.05) return false;
     const toBlade = Math.atan2(vB.x - hmd.x, vB.z - hmd.z);
     const toFoe = yawTo(hmd, e.pos);
-    return Math.abs(angWrap(toBlade - toFoe)) < 1.15;
+    return Math.abs(angWrap(toBlade - toFoe)) < 1.15 && 'sword';
   }
 
   function updateHUD(dt) {
@@ -6026,6 +6141,7 @@ const vr = unseeded(() => {
     const offJoints = off.fakeJoints || (off.isHand ? off.hand?.joints : null);
     if (jointPos(offJoints?.['wrist'], hudPos)) wristHUD.position.copy(hudPos).add(vB.set(0, 0.08, 0));
     else { readPose(off.grip, hudPos, hudQ); wristHUD.position.copy(hudPos).add(vB.set(0, 0.08, 0)); }
+    if (shieldMount.visible && hasShield()) wristHUD.position.addScaledVector(rig.worldToLocal(camWorldPos(vA)).sub(wristHUD.position).normalize(), 0.13); // in front of the shield's straps
     wristHUD.lookAt(camWorldPos(vA));
     wristHUD.visible = !state.menuOpen;
     if ((state.wristT -= dt) <= 0) {
@@ -6089,6 +6205,7 @@ const vr = unseeded(() => {
     camera.add(vigQuad);
     swordPivot.add(hero.sword); hero.sword.position.set(0, 0, 0); hero.sword.quaternion.identity();
     swordMount.visible = true;
+    if (hero.shield) { shieldMove.t = 1; shieldMount.add(hero.shield); hero.shield.position.set(0, 0, 0); hero.shield.quaternion.identity(); }
     // Place default controller grip pose forward-right so sword starts in front of player even without tracked input
     const dom = slotBySide(domHand()), off = slotBySide(offHand());
     dom.handedness = domHand(); off.handedness = offHand();
@@ -6110,14 +6227,14 @@ const vr = unseeded(() => {
     xrActive = false; state.active = false; state.session = null; state.menuOpen = false;
     sortedFor = -1;
     closeMenu(); hideTeleport();
-    rig.visible = false; swordMount.visible = false;
+    rig.visible = false; swordMount.visible = false; shieldMount.visible = false;
     wristHUD.visible = false; foeBar.visible = false; banMesh.visible = false;
     vigQuad.visible = false; laserLine.visible = false; laserDot.visible = false;
     for (const o of popPool) { o.active = false; o.sp.visible = false; }
     camera.remove(vigQuad);
     rig.remove(camera);
     hero.root.visible = true;
-    setSwordInHand(P.drawn, false);
+    shieldMount.visible = false; setSwordInHand(P.drawn, false); setShieldOnArm(P.drawn, false);
     camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
     sortLayers();
@@ -6194,7 +6311,7 @@ const vr = unseeded(() => {
   function simulateParryCheck(e) { return isGuardingToward(e); }
 
   return {
-    rig, swordMount, swordPivot, slots, state,
+    rig, swordMount, swordPivot, shieldMount, slots, state, updateShieldMount,
     get active() { return state.active; },
     get menuOpen() { return state.menuOpen; },
     get rigYaw() { return state.rigYaw; },
@@ -6244,6 +6361,7 @@ async function preload() {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
       scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, tex)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
     } catch (e) { console.warn('hero.glb failed to load, using primitive hero', e); }
+    try { hero.shield = await loadShield(); hero.netParts = [hero.shield]; setShieldOnArm(false); } catch (e) { console.warn('shield.glb failed to load, he fights without', e); }
     try { beastTemplate = await loadBeast(); for (const t of beastTemplate.maps) if (t) renderer.initTexture(t); } // no hitch when the next kind walks in
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
   });
