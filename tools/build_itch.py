@@ -15,8 +15,8 @@ FILES = ['index.html', 'game.js', 'net.js', 'characters.js', 'vr-arms.js', 'vers
          'models/hero.glb', 'models/archer.glb', 'models/wizard.glb', 'models/shield.glb', 'models/thornbeak.glb', 'models/ogre.glb', 'models/vr-arms.glb',
          'textures/loading-wide.jpg', 'textures/loading-tall.jpg',
          *(f'textures/hero-{n}.jpg' for n in ('color', 'normal', 'metal', 'leather', 'steel')),
-         *(f'textures/{who}-{n}.jpg' for who in ('archer', 'wizard') for n in ('color', 'normal', 'metal')),
          *(f'textures/shield-{n}.jpg' for n in ('color', 'normal', 'metal')),
+         *(f'textures/{who}{part}-{n}.jpg' for who in ('archer', 'wizard') for part in ('', '-skin') for n in ('color', 'normal', 'metal')),
          *(f'textures/ogre-{n}.jpg' for n in ('color', 'normal', 'rough')),
          *(f'textures/vr-{n}.jpg' for n in ('hand-color', 'hand-normal', 'sword-color', 'sword-normal', 'sword-metal', 'archer-color', 'archer-normal', 'wizard-color', 'wizard-normal')),
          *(f'textures/thornbeak-{n}.jpg' for n in ('color', 'ashen', 'bloodcrest', 'normal', 'rough'))]

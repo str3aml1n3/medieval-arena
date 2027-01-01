@@ -3348,7 +3348,7 @@ function rimHighlight(mat, color = 0xff7a34) {
   const add = mat.userData.extraCompile = sh => {
     Object.assign(sh.uniforms, { uHl: hl, uFl: fl, uRimC: c, uRimK: rimK });
     sh.fragmentShader = 'uniform float uHl, uFl, uRimK; uniform vec3 uRimC;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      { vec3 rimN = normalize(vNormal); float fres = 1.0 - clamp(dot(rimN, normalize(vViewPosition)), 0.0, 1.0);
+      { vec3 rimN = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0); float fres = 1.0 - clamp(dot(rimN, normalize(vViewPosition)), 0.0, 1.0);
         float sky = smoothstep(-0.5, 0.8, dot(rimN, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
         totalEmissiveRadiance += uRimC * uRimK * pow(fres, 3.0) * (0.15 + 0.85 * sky);
         totalEmissiveRadiance += vec3(1.0, 0.68, 0.28) * uHl * pow(fres, 4.0) * 0.5;   // locked on
@@ -3829,7 +3829,7 @@ function buildOgre(scale) {
   const f = n => model.getObjectByName(n), r = { root, model, M, club: null };
   if (T) {
     const paint = { map: T.N.color || null, roughnessMap: T.N.rough || null, metalnessMap: T.N.rough || null, envMapIntensity: 0.5, ...(T.N.normal ? { normalMap: T.N.normal, normalScale: new THREE.Vector2(1.1, 1.1) } : {}) };
-    r.M = { skin: rimHighlight(std(0xffffff, 1, T.N.rough ? 1 : 0, paint)), eye: std(0x5a3206, 0.35, 0, { emissive: 0xff8a10, emissiveIntensity: 0.4 }), pupil: std(0x080503, 0.25, 0) };
+    r.M = { skin: rimHighlight(std(0xffffff, 1, T.N.rough ? 1 : 0, paint)), eye: std(0x9a5c10, 0.2, 0, { emissive: 0xff8a10, emissiveIntensity: 0.1 }), pupil: std(0x080503, 0.25, 0) };
     const skin = r.skin = new THREE.SkinnedMesh(T.geometry, r.M.skin), club = new THREE.Mesh(T.club, r.M.skin);
     skin.castShadow = skin.receiveShadow = club.castShadow = club.receiveShadow = true; skin.frustumCulled = false;
     model.add(skin); skin.bind(new THREE.Skeleton(OGRE_JOINTS.map(f), T.inverses), new THREE.Matrix4());

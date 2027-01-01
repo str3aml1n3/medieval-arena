@@ -1,13 +1,9 @@
-# The ogre's paint
+# The ogre's drawings
 
-[tools/build_ogre.py](../../tools/build_ogre.py) puts these pictures on the model; the game itself does not load them. Each was made from a plain picture of the sculpted shape, drawn by [tools/ogre_views.py](../../tools/ogre_views.py), with img2img on the [AI Horde](https://aihorde.net) (models Juggernaut XL and AlbedoBase XL 3.1, 1024 x 1024, 34 steps, cfg 6, `k_euler_a`), so the outlines stay where the shape has them. Denoising strength: 0.44 for the body, 0.5 for the face from the front, 0.42 for the other views of the head, 0.42 to 0.5 for the club. Of two to four tries per view the one closest to its outline was kept.
+[tools/build_ogre.py](../../tools/build_ogre.py) builds the model from these pictures; the game itself does not load them. They were made on the [AI Horde](https://aihorde.net) with [tools/ogre_sheets.py](../../tools/ogre_sheets.py), which holds the prompts.
 
-The names say where from: `t` torso, `l` legs, `a` arm (`L` / `R`, `f` front, `b` back), `h` head; `tql` and `tqr` are three-quarter views. Cameras are in `VIEWS` in ogre_views.py.
+- `sheet.jpg`: the sheet that was picked (Z-Image-Turbo, seed 4): one ogre from the front, the side and behind.
+- `front`, `side`, `back.jpg` and `*-head.jpg`: each view and each head drawn over once more at a larger size (Juggernaut XL or AlbedoBase XL 3.1, strength 0.3 and 0.38), then brought to one scale: 1.25 mm a pixel, the heads 0.6 mm, for an ogre who stands 2.2 m (the game makes him three).
+- `club0` to `club3.jpg`: the club from four sides, painted over plain pictures of its shape from [tools/ogre_views.py](../../tools/ogre_views.py) (strength 0.42 to 0.5). Prompt: giant crude wooden war club made from a tree trunk, cracked brown bark and wood grain, iron bands and spikes, leather wrapped grip.
 
-**Prompt** (the first words change with the view)
-
-close-up portrait, front view, angry face of an ogre monster, yellow eyes, tusks, wrinkled brow, grey-green leathery warty skin with wrinkles, scars and veins, paler scaly belly, rough worn brown leather strap and bracers, ragged brown fur hide kilt, linen leg wraps, hammered iron spiked shoulder plate, realistic dark fantasy creature, highly detailed texture, pores, film prop, flat even lighting, no shadows, plain grey background
-
-Negative: cartoon, toy, plastic, smooth, blurry, text, watermark, extra limbs, weapon, hair, nipples, face on back
-
-The club: giant crude wooden war club made from a tree trunk, cracked brown bark and wood grain, iron bands and spikes, leather wrapped grip, and the same ending.
+His drawn hands hang open, so the fists are MakeHuman's (CC0, see `tools/cast_hand.py`), made thick and closed round the club, in the drawn skin. He is built broader than drawn, with a good deal more belly (`fatter()` in build_ogre.py).
