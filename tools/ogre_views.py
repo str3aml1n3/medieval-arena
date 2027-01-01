@@ -1,5 +1,5 @@
-"""Draws the ogre's shape (ogre_shape.py) from every side in plain colours: the pictures that image generation then paints
-over. build_ogre.py uses the same cameras to put the paint back on him.
+"""Draws the ogre's club (club() in ogre_shape.py) from four sides in plain colours: the pictures that image generation then
+paints over. build_ogre.py uses the same cameras to put the paint back on it.
 
 Run:  python3 tools/ogre_views.py /tmp/views      (numpy, scipy, numba, scikit-image, Pillow)
 """
@@ -11,14 +11,8 @@ import ogre_shape as shape
 
 R, PX = np.pi / 180, 1024
 # name: (turn, tilt, centre x and y on the picture, width of the picture); turn 0 = from the front, 90 = from his left
-VIEWS = {'front': (0, 0, 0, 1.12, 2.9), 'back': (180, 0, 0, 1.12, 2.9), 'top': (0, 70, 0, .55, 2.0),
-         'tfront': (0, 0, 0, 1.25, 1.45), 'tback': (180, 0, 0, 1.30, 1.45), 'tleft': (90, 0, -.08, 1.25, 1.35), 'tright': (-90, 0, .08, 1.25, 1.35), 'tql': (45, 0, -.1, 1.25, 1.5), 'tqr': (-45, 0, .1, 1.25, 1.5),
-         'lfront': (0, 0, 0, .45, 1.15), 'lback': (180, 0, 0, .45, 1.15), 'lleft': (90, 0, 0, .45, 1.15), 'lright': (-90, 0, 0, .45, 1.15),
-         'aLf': (0, 0, .95, 1.30, 1.1), 'aLb': (180, 0, -.95, 1.30, 1.1), 'aRf': (0, 0, -.95, 1.30, 1.1), 'aRb': (180, 0, .95, 1.30, 1.1),
-         'hfront': (0, 0, 0, 1.88, .85), 'hright': (-55, 0, .17, 1.88, .85), 'hback': (180, 0, 0, 1.88, .85)}
 CLUB_VIEWS = {'club0': (90, 0, -.63, 0, 2.05), 'club1': (-90, 0, .63, 0, 2.05), 'club2': (90, 90, -.63, 0, 2.05), 'club3': (90, -90, -.63, 0, 2.05)}
-COL = dict(skin=(112, 122, 92), mouth=(70, 26, 24), eye=(215, 160, 40), bone=(205, 190, 150), leather=(88, 56, 34), fur=(74, 54, 38), iron=(112, 110, 108), cloth=(122, 102, 74), wood=(104, 78, 52))
-PALE = np.array([158, 150, 112.])
+COL = dict(wood=(104, 78, 52), iron=(112, 110, 108), leather=(88, 56, 34))
 
 
 @nb.njit(cache=False)
@@ -75,10 +69,6 @@ def draw(v, f, n, col, view):
     return np.where(m[..., None], np.clip(C * L[..., None], 0, 255), 128).astype(np.uint8), Z, m, L
 
 
-def body_colours(v, m):
-    c = np.array([COL[k] for k in shape.MATS], float)[m]; k = (shape.pale(v) * (m == 0))[:, None]; return c * (1 - k) + PALE * k
-
-
 def club_colours(v, m):
     return np.array([COL[k] for k in shape.CLUB], float)[m]
 
@@ -86,6 +76,5 @@ def club_colours(v, m):
 if __name__ == '__main__':
     from PIL import Image
     out = sys.argv[1]; os.makedirs(out, exist_ok=True)
-    for fn, box, h, views, colours in ((shape.body, shape.BOX, .0055, VIEWS, body_colours), (shape.club, shape.CLUB_BOX, .005, CLUB_VIEWS, club_colours)):
-        v, f, m = shape.mesh(fn, *box, h); n = normals(v, f); c = colours(v, m)
-        for k, view in views.items(): Image.fromarray(draw(v, f, n, c, view)[0]).save(f'{out}/{k}.png')
+    v, f, m = shape.mesh(shape.club, *shape.CLUB_BOX, .005); n = normals(v, f); c = club_colours(v, m)
+    for k, view in CLUB_VIEWS.items(): Image.fromarray(draw(v, f, n, c, view)[0]).save(f'{out}/{k}.png')

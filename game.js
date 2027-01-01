@@ -3828,7 +3828,7 @@ function buildOgre(scale) {
   const f = n => model.getObjectByName(n), r = { root, model, M, club: null };
   if (T) {
     const paint = { map: T.N.color || null, roughnessMap: T.N.rough || null, metalnessMap: T.N.rough || null, envMapIntensity: 0.5, ...(T.N.normal ? { normalMap: T.N.normal, normalScale: new THREE.Vector2(1.1, 1.1) } : {}) };
-    r.M = { skin: rimHighlight(std(0xffffff, 1, T.N.rough ? 1 : 0, paint)), eye: std(0x5a3206, 0.35, 0, { emissive: 0xff8a10, emissiveIntensity: 0.4 }), pupil: std(0x080503, 0.25, 0) };
+    r.M = { skin: rimHighlight(std(0xffffff, 1, T.N.rough ? 1 : 0, paint)), eye: std(0x9a5c10, 0.2, 0, { emissive: 0xff8a10, emissiveIntensity: 0.1 }), pupil: std(0x080503, 0.25, 0) };
     const skin = r.skin = new THREE.SkinnedMesh(T.geometry, r.M.skin), club = new THREE.Mesh(T.club, r.M.skin);
     skin.castShadow = skin.receiveShadow = club.castShadow = club.receiveShadow = true; skin.frustumCulled = false;
     model.add(skin); skin.bind(new THREE.Skeleton(OGRE_JOINTS.map(f), T.inverses), new THREE.Matrix4());
