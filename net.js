@@ -316,6 +316,7 @@ export function createNet() {
       }
     },
     // the companion a fallen player watches
+    bodies() { return [...allies.values()].filter(a => a.rig).map(a => a.rig.root); },
     watched() { return mode && g.P.state === 'dead' && g.P.t > 2.5 && g.game.state === 'play' ? [...allies.values()].find(a => a.alive) : null; },
     send(dt) {
       if (!mode || (sendT += dt) < 1 / RATE - 0.002) return;

@@ -2,6 +2,7 @@
 // Geometry, textures and sounds are generated procedurally at runtime, except the models and the hero's and the Thornbeak's textures.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { LITE, easyTextures, envCube, SunShadow, SkyCubes, buildWorld, loadLods, setLevel, levelAt, sortByShader, VRScale } from './vr-lite.js'; // first: it changes shaders
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILD } from './version.js';
 import { createNet } from './net.js';
@@ -67,6 +68,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap; // with a radius (see `sun`): softer edges than PCFSoft, for fewer texture reads
 renderer.toneMapping = THREE.CustomToneMapping; // filmic, then graded (above)
 renderer.toneMappingExposure = 0.9;
+easyTextures(renderer);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFoveation?.(1);
@@ -199,7 +201,7 @@ const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 24), new THREE.Shad
       gl_FragColor = vec4(c, 1.0);
     }`
 }));
-scene.add(sky);
+scene.add(sky); const skyU = sky.material.uniforms; // (in VR it wears another material: SkyCubes)
 
 // ---- the barrier: a vast dome of force over the town, mostly invisible — a living, veined membrane that streams
 // and breathes, glows where it meets the land, and crackles with arcs of lightning that send ripples across it
@@ -315,14 +317,14 @@ const barrier = (() => {
     });
     a.max = a.life = rand(0.18, 0.55); a.seed = rand(0, 100);
     hits[hitIdx].set(start.x, start.y, start.z, 0); hitIdx = (hitIdx + 1) % HITS;
-    sky.material.uniforms.flash.value = Math.max(sky.material.uniforms.flash.value, rand(0.4, 1));
-    sky.material.uniforms.flashDir.value.copy(start);
+    skyU.flash.value = Math.max(skyU.flash.value, rand(0.4, 1));
+    skyU.flashDir.value.copy(start);
     // the crackle comes from the strike's side: pan it by where it is relative to the camera
     camera.getWorldDirection(t2); const camRight = tmp.set(-t2.z, 0, t2.x).normalize();
     SFX.zap(Math.min(1, 0.6 + y), clamp(start.x * camRight.x + start.z * camRight.z, -1, 1) * 0.8);
   }
   return {
-    spawn,
+    spawn, dome,
     update(dt, time) {
       // its own clock runs faster as the weather worsens, so the veins stream and breathe faster without jumping
       const ag = Weather.agitation; mat.uniforms.agit.value = ag; ownT += dt * (0.6 + 2.2 * ag); mat.uniforms.time.value = ownT;
@@ -338,12 +340,13 @@ const barrier = (() => {
         const f = a.life > 0 ? (0.4 + 0.6 * Math.abs(Math.sin(time * 70 + a.seed))) * Math.min(1, a.life / a.max * 3) : 0;
         a.layers.forEach((l, k) => { l.material.opacity = f * (k ? 0.35 : 1); l.visible = a.life > 0; });
       }
-      const fl = sky.material.uniforms.flash;
+      const fl = skyU.flash;
       fl.value = Math.max(0, fl.value - dt * 5) * (0.7 + 0.3 * Math.random());
     },
   };
 })();
 let rebakeEnv = () => {};
+const envCubeOf = (tex, name) => unseeded(() => envCube(renderer, tex, name));
 // Bare steel is only what it mirrors, and a sky all round it reads as grey paint. `mirrored` materials get a picture of the
 // arena as well: dark palisade and roofs along the horizon, sunlit ground below, the same sky above.
 const mirrors = new Set(); let arenaEnv = null;
@@ -353,7 +356,7 @@ const mirrored = m => { mirrors.add(m); m.envMap = arenaEnv; return m; };
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(sky.geometry, sky.material));
   let envRT = pmrem.fromScene(envScene, 0, 0.1, 1000), arenaRT = null;
-  scene.environment = envRT.texture;
+  scene.environment = envCubeOf(envRT.texture, 'sky');
   const tones = [], arenaScene = unseeded(() => {
     const S = new THREE.Scene(), tone = (geo, r, g, b) => { const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false, fog: false }), o = new THREE.Mesh(geo, m); tones.push([m, r, g, b]); S.add(o); return o; };
     S.add(new THREE.Mesh(sky.geometry, sky.material));
@@ -368,15 +371,15 @@ const mirrored = m => { mirrors.add(m); m.envMap = arenaEnv; return m; };
   const bakeArena = () => {
     const k = (0.3 * sun.intensity + 0.3 * hemi.intensity) * (0.22 + 0.78 * Daylight.st.day);
     for (const [m, r, g, b] of tones) m.color.setRGB(r * k, g * k, b * k);
-    const rt = pmrem.fromScene(arenaScene, 0, 0.1, 1000); arenaRT?.dispose(); arenaRT = rt; arenaEnv = rt.texture;
+    const rt = pmrem.fromScene(arenaScene, 0, 0.1, 1000); arenaRT?.dispose(); arenaRT = rt; arenaEnv = envCubeOf(rt.texture, 'arena');
     for (const m of mirrors) m.envMap = arenaEnv;
   };
   // the reflections are a picture of the sky: when it clouds over, take a new one (a few times per change of weather),
   // or wet ground in the rain would still mirror a blue sky
   rebakeEnv = () => {
-    const fl = sky.material.uniforms.flash.value; sky.material.uniforms.flash.value = 0;
-    const rt = pmrem.fromScene(envScene, 0, 0.1, 1000); bakeArena(); sky.material.uniforms.flash.value = fl;
-    scene.environment = rt.texture; envRT.dispose(); envRT = rt;
+    const fl = skyU.flash.value; skyU.flash.value = 0;
+    const rt = pmrem.fromScene(envScene, 0, 0.1, 1000); bakeArena(); skyU.flash.value = fl;
+    scene.environment = envCubeOf(rt.texture, 'sky'); envRT.dispose(); envRT = rt;
   };
 }
 
@@ -388,6 +391,7 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(TOUCH ? 1024 : 2048, TOUCH ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 140 });
 sun.shadow.radius = 2.2; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+const sunShadow = LITE ? unseeded(() => new SunShadow(renderer, scene, sun, 1536)) : null;
 scene.add(sun);
 const coldFill = new THREE.DirectionalLight(0x9cc0ff, 1.1); // cold back light → steely rim glints
 coldFill.position.set(-35, 20, -40);
@@ -514,7 +518,7 @@ const groundWet = { value: 0 };
 // Contact shadows (ambient occlusion where a body stands on the ground): the open sky reaches the earth less close to a
 // boot, a claw or a belly. Worked out in the ground's shader from where the fighters are, so it needs no extra pass, and
 // it holds in the shade and at night, when the sun's own shadow is gone. Each entry is x, z, radius, strength.
-const CONTACTS = TOUCH ? 5 : 15, contacts = Array.from({ length: CONTACTS }, () => new THREE.Vector4(0, 0, 1, 0));
+const CONTACTS = TOUCH || LITE ? 5 : 15, contacts = Array.from({ length: CONTACTS }, () => new THREE.Vector4(0, 0, 1, 0));
 function wetGround(mat, scale = 1, persist = 0, arena = false) {
   mat.customProgramCacheKey = () => 'ground' + scale + persist + arena; // each ground has its own constants
   mat.onBeforeCompile = sh => {
@@ -1911,7 +1915,7 @@ const ArenaBolt = unseeded(() => {
     for (let i = 0; i < 46; i++) fxAdd.emit(a, tmpV.set(rand(-6, 6), rand(1.5, 8), rand(-6, 6)), [0.55, 0.72, 1], rand(0.03, 0.06), rand(0.25, 0.7), -11, 1.6, 0, 1, 0.04);
     for (let i = 0; i < 10; i++) fxDust.emit(a, tmpV.set(rand(-0.5, 0.5), rand(0.5, 1.6), rand(-0.5, 0.5)), [0.2, 0.19, 0.2], rand(0.4, 0.7), rand(1.2, 2.4), 0.2, 1.2, 0.7, 0.35);
     Marks.scorch(x, z, rand(0.8, 1.15));
-    const f = sky.material.uniforms; f.flash.value = 1; f.flashDir.value.set(x, 40, z).normalize();
+    const f = skyU; f.flash.value = 1; f.flashDir.value.set(x, 40, z).normalize();
     const d = Math.hypot(x - P.pos.x, z - P.pos.z); shake = Math.max(shake, 0.3 * clamp(1.4 - d / 16, 0.2, 1)); SFX.zap?.(1, 0); SFX.thud?.();
   }
   return {
@@ -2008,7 +2012,7 @@ const Daylight = (() => {
     st.fogWet.copy(FOG_NIGHT).lerp(new THREE.Color(0x676d71), st.day);
     st.torch = 1 + 0.9 * st.night;
     st.rim = lerp(0.16, 0.34, st.day) + 0.2 * st.dusk; // the fighters' rim light: less at night, when it already stands out against the dark
-    const u = sky.material.uniforms; u.dayK.value = st.day; u.duskK.value = st.dusk; u.moonDir.value.copy(moon);
+    const u = skyU; u.dayK.value = st.day; u.duskK.value = st.dusk; u.moonDir.value.copy(moon);
     let bright = 1; try { bright = settings.bright; } catch (e) { /* settings aren't loaded yet on the first call */ }
     renderer.toneMappingExposure = 1.0 * bright * (1 + 0.5 * st.night);
   }
@@ -2088,7 +2092,7 @@ const Weather = (() => {
     wx.wet = clamp(wx.wet + (wx.rain > wx.wet ? (wx.rain - wx.wet) * dt / 8 : -dt / 70), 0, 1); // soaks in fast, dries slowly
     const c = smooth(wx.cloud), w = wx.wet;
     // sky, haze and light
-    sky.material.uniforms.overcast.value = c;
+    skyU.overcast.value = c;
     const D = Daylight.st;
     scene.fog.color.lerpColors(D.fog, D.fogWet, c); scene.fog.density = FOG_D * (1 + 0.9 * c);
     rimK.value = D.rim * (1 + 0.35 * c); sun.intensity = D.sunI * (1 - 0.62 * c); coldFill.intensity = D.fillI * (1 - 0.35 * c); hemi.intensity = D.hemiI * (1 + 0.15 * c);
@@ -5381,7 +5385,7 @@ const Shafts = (() => {
   function size() { rt.setSize(Math.max(4, innerWidth * SCALE | 0), Math.max(4, innerHeight * SCALE | 0)); }
   size(); addEventListener('resize', size);
   function render() {
-    const D = Daylight.st, oc = sky.material.uniforms.overcast.value;
+    const D = Daylight.st, oc = skyU.overcast.value;
     const sunUp = smoothstep(0.0, 0.12, SUN_DIR.y) * (1 - smoothstep(0.25, 0.6, oc)); // none once the sky clouds over (it was still paying for a faint 10 % in rain)
     camera.getWorldDirection(fwd);
     const facing = fwd.dot(SUN_DIR);
@@ -5440,13 +5444,39 @@ function sortLayers() {
   });
   sortedFor = scene.children.length; sortAge = 0;
 }
+// ---- VR: a lighter scene to draw twice, 72 times a second (vr-lite.js)
+let town = null, skyCubes = null; const townParts = new Set(), isTown = o => townParts.has(o), vrScale = new VRScale();
+function prepareVR() { // at load in a headset's own browser, otherwise when VR is first entered
+  if (!town) {
+    town = buildWorld(renderer, scene, [...townParts]); townParts.add(town.group); sunShadow?.setWorld(town.shade);
+    for (const o of townParts) if (o !== town.group) { o.updateMatrix(); o.matrixAutoUpdate = false; }
+  }
+  skyCubes ||= new SkyCubes(renderer, sky, barrier.dome);
+  scene.traverse(o => { const m = o.material; if (m?.transparent && m.side === THREE.DoubleSide) m.forceSinglePass = true; }); // flat things: three.js would draw them twice, and set them up anew each time
+}
+function lightenVR(on) { if (on) try { prepareVR(); } catch (e) { console.warn('VR runs without its lighter scene', e); } town?.set(on); skyCubes?.set(on); sortByShader(renderer, on); if (!on) for (const f of fighters()) for (const m of f.meshes) setLevel(m, 0); }
+const bodies = new WeakMap(), fighterList = [];
+// everybody in the arena, and how finely to draw each: by distance, with a little slack so nobody flickers between two
+function fighters() {
+  fighterList.length = 0; const eye = camWorldPos(tmpV2);
+  for (const root of [...beasts.map(e => e.rig.root), ...net.bodies(), vr.armoury]) {
+    let b = bodies.get(root);
+    if (!b || b.age-- <= 0) { b = { level: b?.level ?? 0, age: 90, meshes: [] }; root.traverse(o => { if (o.isMesh && o.geometry.index?.count > 3000) b.meshes.push(o); }); bodies.set(root, b); }
+    const e = root.matrixWorld.elements, d = Math.hypot(e[12] - eye.x, e[14] - eye.z);
+    if (root === vr.armoury) b.level = 1; else if (levelAt(d * 0.92) > b.level || levelAt(d * 1.08) < b.level) b.level = levelAt(d);
+    fighterList.push(b);
+  }
+  return fighterList;
+}
 function drawFrame() {
   if (scene.children.length !== sortedFor || ++sortAge > 60) sortLayers();
   if (xrActive) {
     camera.layers.set(0);
     const xrCam = renderer.xr.getCamera?.();
     if (xrCam) { xrCam.layers.set(0); if (xrCam.cameras) for (const c of xrCam.cameras) c.layers.set(0); }
-    if ((shadowFrame = (shadowFrame + 1) % 3) === 0) renderer.shadowMap.needsUpdate = true;
+    for (const f of fighters()) for (const m of f.meshes) setLevel(m, f.level);
+    if (sunShadow) sunShadow.update(isTown, m => setLevel(m, 2)); else if ((shadowFrame = (shadowFrame + 1) % 3) === 0) renderer.shadowMap.needsUpdate = true;
+    skyCubes?.update();
     renderer.autoClear = true; renderer.render(scene, camera);
     return;
   }
@@ -5458,7 +5488,7 @@ function drawFrame() {
   camera.layers.enable(1);
   // Shadows are real, from the sun (or moon) where it stands, which moves every 2 s with the clock (Daylight). The shadow
   // map is re-rendered every other frame: half the cost, and the characters' shadows still follow them smoothly.
-  if ((shadowFrame = (shadowFrame + 1) % 2) === 0) renderer.shadowMap.needsUpdate = true;
+  if (sunShadow) sunShadow.update(isTown); else if ((shadowFrame = (shadowFrame + 1) % 2) === 0) renderer.shadowMap.needsUpdate = true;
   renderer.autoClear = false; renderer.render(scene, camera); renderer.autoClear = true;
   Shafts.render();
 }
@@ -5548,6 +5578,7 @@ function loop(now, xrFrame) {
   // `now` is when the frame began, which after a long load can lie before the `last` set at the end of it. Time must not
   // run backwards then: every eased motion would run away from its target, and the hero's arms fold through his body.
   const rdt = clamp((now - last) / 1000, 0, 0.05); last = now;
+  if (xrFrame) vrScale.frame(now, xrFrame, renderer.xr.getReferenceSpace());
   if (xrActive && vr.menuOpen && !net.on) { // (in company the fight doesn't wait for a menu)
     vr.update(rdt, xrFrame);
     Weather.silence();
@@ -5596,7 +5627,7 @@ function tick(rdt, xrFrame) {
   updateTorches(dt, time);
   grassWind.value += dt * (1 + Weather.rain * 0.6); // a storm blows harder
   Weather.update(dt, time);
-  barrier.update(dt, time); sky.material.uniforms.time.value = time;
+  barrier.update(dt, time); skyU.time.value = time;
   clockEl.crackle -= rdt;
   if (clockEl.crackle <= 0 && AC) { clockEl.crackle = rand(0.05, 0.35); SFX.crackle?.(); }
   updateBanners();
@@ -6059,7 +6090,7 @@ const vr = unseeded(() => {
     const hp = clamp(P.hp / P.maxHp, 0, 1), gh = clamp(P.ghostHp / P.maxHp, 0, 1), st = clamp(P.st / P.maxSt, 0, 1);
     ctx.fillStyle = '#eadfc8'; ctx.font = 'bold 16px sans-serif';
     ctx.fillText(game.round > 0 ? 'ROUND ' + toRoman(game.round) : 'ARENA', 18, 28);
-    if (P.combo >= 2) { ctx.fillStyle = '#ffdca0'; ctx.textAlign = 'right'; ctx.fillText(P.combo + '×', W - 18, 28); ctx.textAlign = 'left'; }
+    if (P.combo >= 2 && !settings.perf) { ctx.fillStyle = '#ffdca0'; ctx.textAlign = 'right'; ctx.fillText(P.combo + '×', W - 18, 28); ctx.textAlign = 'left'; }
     // HP bar
     ctx.fillStyle = '#140806'; ctx.fillRect(18, 42, W - 36, 22);
     ctx.fillStyle = 'rgba(255,226,190,0.35)'; ctx.fillRect(18, 42, (W - 36) * gh, 22);
@@ -6070,6 +6101,7 @@ const vr = unseeded(() => {
     ctx.fillStyle = 'rgba(234,223,200,0.75)'; ctx.font = '13px sans-serif';
     const mv = settings.vrMove === 'stick' ? 'STICK' : settings.vrMove === 'teleport' ? 'TELEPORT' : 'STICK + TP';
     ctx.fillText(hero.hint && P.drawn ? hero.hint : mv + ' · ' + (!P.drawn ? 'PUT AWAY' : 'BLADE OUT'), 18, 112);
+    if (settings.perf) { ctx.textAlign = 'right'; ctx.fillText(`${vrScale.fps.toFixed(0)} fps · ${Math.round(vrScale.scale * 100)} %`, W - 18, 28); ctx.textAlign = 'left'; } // (Show frame rate, in the settings)
     wristTex.needsUpdate = true;
   }
 
@@ -6510,7 +6542,7 @@ const vr = unseeded(() => {
     wristHUD.visible = !state.menuOpen && !hero.inVR?.string; // (not in the line of an arrow)
     if ((state.wristT -= dt) <= 0) {
       state.wristT = 0.066;
-      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${game.round}|${P.combo}|${settings.vrMove}|${P.drawn}|${P.char}`;
+      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${game.round}|${P.combo}|${settings.vrMove}|${P.drawn}|${P.char}|${settings.perf ? vrScale.fps.toFixed(0) + vrScale.scale : ''}`;
       if (key !== state.wristKey) { state.wristKey = key; drawWristHUD(); }
     }
 
@@ -6553,7 +6585,7 @@ const vr = unseeded(() => {
   }
 
   function onSessionStart(session = null) {
-    armsReady(); xrActive = true; state.active = true; state.session = session; state.menuOpen = false;
+    loadLods(); armsReady(); xrActive = true; lightenVR(true); state.active = true; state.session = session; state.menuOpen = false;
     sortedFor = -1;
     if (paused) { paused = false; $('pause').classList.add('hidden'); }
     if (game.state === 'title' || game.state === 'dead') { $('overlay').classList.add('hidden'); if (net.guest) resetHero(); else resetGame(); } // a guest waits for the host inside
@@ -6586,7 +6618,7 @@ const vr = unseeded(() => {
   }
 
   function onSessionEnd() {
-    xrActive = false; state.active = false; state.session = null; state.menuOpen = false;
+    xrActive = false; lightenVR(false); state.active = false; state.session = null; state.menuOpen = false;
     sortedFor = -1;
     closeMenu(); hideTeleport();
     rig.visible = false; swordMount.visible = false; shieldMount.visible = false;
@@ -6614,6 +6646,7 @@ const vr = unseeded(() => {
       renderer.xr.setFoveation?.(1);
       session.addEventListener('end', onSessionEnd);
       await renderer.xr.setSession(session);
+      await vrScale.start(session, LITE);
       onSessionStart(session);
     } catch (e) { console.warn('VR session failed to start', e); }
   }
@@ -6675,6 +6708,7 @@ const vr = unseeded(() => {
     rig, swordMount, swordPivot, shieldMount, slots, state, updateShieldMount,
     get active() { return state.active; },
     get menuOpen() { return state.menuOpen; },
+    armoury: rig,
     get rigYaw() { return state.rigYaw; },
     set rigYaw(v) { state.rigYaw = v; },
     domHand, offHand, haptic, update, updatePlayer, postPhysics, updateHUD,
@@ -6695,7 +6729,7 @@ window.__game = { net, cast, wearCharacter, chooseCharacter, CHARACTERS, ENEMIES
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
   press(code) { pressed.add(code); }, Daylight, adapt: s => adaptResolution(s), get pixelRatio() { return pixelRatio; }, setHour: h => { Daylight.setHour(h); },
-  renderer, draw: () => drawFrame(),
+  renderer, draw: () => drawFrame(), vrScale, sunShadow, get town() { return town; },
   // debug: average cost of a frame (simulation + drawing) over n frames, and what the renderer drew
   bench(n = 5) { renderer.setPixelRatio(1); const t0 = performance.now(); for (let i = 0; i < n; i++) { tick(1 / 60); drawFrame(); renderer.getContext().finish(); } const ms = (performance.now() - t0) / n; renderer.setPixelRatio(pixelRatio); return { ms: +ms.toFixed(1), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; }, hold(code, v = true) { keys[code] = v; },
   step(seconds, fps = 60) { for (let i = 0; i < Math.round(seconds * fps); i++) { tick(1 / fps); pressed.clear(); } },
@@ -6722,7 +6756,7 @@ async function preload() {
     await fn();
   };
   let warm, warmOgre;
-  await step('Raising the town', 15, () => { buildTown(); Math.random = realRandom; }); // the world is built: back to real randomness
+  await step('Raising the town', 15, () => { buildTown(); Math.random = realRandom; for (const o of scene.children) if (o.isMesh && o !== sky && o !== barrier.dome && o.visible && !o.material.isShaderMaterial && !o.material.transparent) townParts.add(o); for (const b of banners) townParts.delete(b.m); }); // the world is built: back to real randomness
   await step('Waking the Thornbeak', 25, async () => {
     // the models and textures are most of the wait on a phone: each one that arrives moves the bar (25 to 60 %)
     THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 18));
@@ -6758,6 +6792,7 @@ async function preload() {
   await step('Calling the musicians', 96, () => {
     try { initAudio(); } catch (e) { console.warn(e); }
   });
+  if (LITE) await step('Calling the musicians', 98, async () => { await loadLods(); try { prepareVR(); } catch (e) { console.warn('VR runs without its lighter scene', e); } });
   warm.dispose(); warmOgre.dispose(); trail.samples.length = 0; setSwordInHand(false);
   THREE.DefaultLoadingManager.onProgress = undefined;
   loadTo(100); $('loadStep').textContent = 'Ready';
