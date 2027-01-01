@@ -163,7 +163,7 @@ export function createCast(g) {
   const legs = { lHip: [-0.3, 0, 0.07], lKn: [0.34, 0, 0], rHip: [0.26, 0, -0.1], rKn: [0.14, 0, 0] };
   const KIT = {
     archer: {
-      glove: [0x5a3620, 0x462d1c, 0x3a2416], weapon: 'BOW', hint: 'TRIGGER AT THE STRING, PULL', vrOff: true, combo: ['quick', 'quick2', 'power'], sides: ['shotL', 'shotR'], guardCost: 1.5,
+      weapon: 'BOW', hint: 'TRIGGER AT THE STRING, PULL', vrOff: true, combo: ['quick', 'quick2', 'power'], sides: ['shotL', 'shotR'], guardCost: 1.5,
       swings: {
         quick: { shot: 'arrow', aim: 'aim', times: [0.34, 0.06, 0.42], dmg: 0.85, lunge: 0 }, quick2: { shot: 'arrow', aim: 'aim', times: [0.3, 0.06, 0.42], dmg: 0.9, lunge: 0 },
         power: { shot: 'pierce', aim: 'aim', times: [0.62, 0.07, 0.6], dmg: 1.9, lunge: 0, heavy: true },
@@ -177,7 +177,7 @@ export function createCast(g) {
       },
     },
     wizard: {
-      glove: [0x1a2b5e, 0xb88462, 0xb88462], weapon: 'STAFF', hint: 'TRIGGER: BOLT · HOLD: FIRE', combo: ['bolt', 'bolt2', 'fireball'], stride: 0.68, sides: ['fanL', 'fanR'], guardCost: 1,
+      weapon: 'STAFF', hint: 'TRIGGER: BOLT · HOLD: FIRE', combo: ['bolt', 'bolt2', 'fireball'], stride: 0.68, sides: ['fanL', 'fanR'], guardCost: 1,
       swings: {
         bolt: { shot: 'bolt', aim: 'cast', from: 'castW', times: [0.3, 0.1, 0.42], dmg: 0.95, lunge: 0.25 }, bolt2: { shot: 'bolt', aim: 'cast', from: 'castL', times: [0.28, 0.1, 0.42], dmg: 1, lunge: 0.25 },
         fireball: { shot: 'fire', aim: 'slam', from: 'slamW', times: [0.66, 0.12, 0.62], dmg: 1.7, lunge: 0.35, heavy: true },
