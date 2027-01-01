@@ -16,6 +16,7 @@ FILES = ['index.html', 'game.js', 'net.js', 'characters.js', 'version.js', 'vend
          'textures/loading-wide.jpg', 'textures/loading-tall.jpg',
          *(f'textures/hero-{n}.jpg' for n in ('color', 'normal', 'metal', 'leather', 'steel')),
          *(f'textures/shield-{n}.jpg' for n in ('color', 'normal', 'metal')),
+         *(f'textures/{who}{part}-{n}.jpg' for who in ('archer', 'wizard') for part in ('', '-skin') for n in ('color', 'normal', 'metal')),
          *(f'textures/ogre-{n}.jpg' for n in ('color', 'normal', 'rough')),
          *(f'textures/thornbeak-{n}.jpg' for n in ('color', 'ashen', 'bloodcrest', 'normal', 'rough'))]
 
