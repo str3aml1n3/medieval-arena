@@ -79,7 +79,7 @@ class Ally {
     const a = this.line.a, b = this.line.b, u = this.line.u, p = this.p, g = this.g;
     this.shown = !!a.in; this.s = a;
     if (!this.shown) { if (this.rig) { this.rig.root.visible = this.free.visible = this.tag.sprite.visible = false; } return; }
-    if (!this.rig || this.char !== a.c) this.build(a.c);
+    if (!this.rig || this.char !== a.c) { const C = g.CHARACTERS[a.c]; if (C.load && !C.ready && !C.failed) { C.load().catch(() => { C.failed = true; }); if (!this.rig) { this.shown = false; return; } } else this.build(a.c); }
     const far = Math.hypot(b.r[0] - a.r[0], b.r[2] - a.r[2]) > 3, k = far ? 0 : u, mix = (x, y) => lerp(x, y, k); // a teleport doesn't slide
     const x = mix(a.r[0], b.r[0]), y = mix(a.r[1], b.r[1]), z = mix(a.r[2], b.r[2]);
     const speed = dt > 0 ? Math.hypot(x - p.pos.x, z - p.pos.z) / dt : 0, was = p.state, hp0 = p.hp;
@@ -97,10 +97,10 @@ class Ally {
     this.placeParts(a, b, k);
     // what he does can be heard and seen near by
     const near = Math.hypot(x - g.P.pos.x, z - g.P.pos.z) < 14, chest = tA.set(x, y + 1.3, z);
-    if (a.sid !== this.sid) { if (this.sid >= 0 && near && a.s === 'attack') g.SFX.swing(Math.min(5, a.step || 0)); this.sid = a.sid; }
+    if (a.sid !== this.sid) { if (this.sid >= 0 && near && a.s === 'attack' && !R.ranged) g.SFX.swing(Math.min(5, a.step || 0)); this.sid = a.sid; }
     if (a.hp < hp0 - 0.5) { g.bloodBurst(chest, tB.set(-Math.sin(p.yaw), 0, -Math.cos(p.yaw)), 12); if (near && a.s !== 'dead') g.SFX.hurt?.(a.s === 'down'); }
     if (a.s === 'dead' && was !== 'dead') g.SFX.scream?.();
-    if (R.swordTip && (a.s === 'attack' || a.vr)) { // the blade's trail
+    if (R.swordTip && !R.ranged && (a.s === 'attack' || a.vr)) { // the blade's trail
       root.updateMatrixWorld(true); this.free.updateMatrixWorld(true); const tip = R.swordTip.getWorldPosition(tC), q = (this.tip ||= tip.clone()).distanceTo(tip) / Math.max(dt, 1e-3); this.tip.copy(tip);
       this.trail ||= new g.Trail(); if (q > 6 && q < 60) this.trail.push(R.swordBase.getWorldPosition(tD), tip);
     }
@@ -148,7 +148,7 @@ class Ally {
   }
 }
 const looseParts = rig => [...new Set([rig.sword, rig.shield, ...(rig.netParts || [])])].filter(Boolean);
-const anchors = (rig, keys) => [rig.root, rig.sheath, ...keys.map(k => rig.j[k])];
+const anchors = (rig, keys) => [rig.root, rig.sheath, ...keys.map(k => rig.j[k]), ...(rig.netSpots || [])]; // what a loose part can hang on
 // Bends an arm so that its hand gets to `at` (world), the elbow pointing down and a little outward.
 function reach(j, side, at, turn) {
   const sh = j[side + 'Sh'], el = j[side + 'El'], ha = j[side + 'Ha']; if (!sh || !el || !ha) return;
