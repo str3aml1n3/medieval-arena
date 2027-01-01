@@ -343,17 +343,38 @@ const barrier = (() => {
   };
 })();
 let rebakeEnv = () => {};
+// Bare steel is only what it mirrors, and a sky all round it reads as grey paint. `mirrored` materials get a picture of the
+// arena as well: dark palisade and roofs along the horizon, sunlit ground below, the same sky above.
+const mirrors = new Set(); let arenaEnv = null;
+const mirrored = m => { mirrors.add(m); m.envMap = arenaEnv; return m; };
 // bake the sky into an environment map so every glossy surface picks up cold sky reflections
 {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene(); envScene.add(new THREE.Mesh(sky.geometry, sky.material));
-  let envRT = pmrem.fromScene(envScene, 0, 0.1, 1000);
+  let envRT = pmrem.fromScene(envScene, 0, 0.1, 1000), arenaRT = null;
   scene.environment = envRT.texture;
+  const tones = [], arenaScene = unseeded(() => {
+    const S = new THREE.Scene(), tone = (geo, r, g, b) => { const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false, fog: false }), o = new THREE.Mesh(geo, m); tones.push([m, r, g, b]); S.add(o); return o; };
+    S.add(new THREE.Mesh(sky.geometry, sky.material));
+    tone(new THREE.CircleGeometry(60, 32).rotateX(-Math.PI / 2), 0.15, 0.137, 0.127).position.y = -1.3;
+    tone(new THREE.CylinderGeometry(15, 15, 3.6, 40, 1, true), 0.075, 0.05, 0.034).position.y = 0.5;
+    for (let i = 0; i < 15; i++) { // the houses behind it, tall and low, with gaps of sky between them
+      const a = i / 15 * 6.283, h = 5 + 4.5 * Math.abs(Math.sin(i * 2.3)), o = tone(new THREE.BoxGeometry(5.2, h, 3), 0.13 + 0.1 * (i % 3), 0.1 + 0.08 * (i % 3), 0.08 + 0.055 * (i % 3));
+      o.position.set(Math.sin(a) * 21, h / 2 - 1, Math.cos(a) * 21); o.rotation.y = a;
+    }
+    return S;
+  });
+  const bakeArena = () => {
+    const k = (0.3 * sun.intensity + 0.3 * hemi.intensity) * (0.22 + 0.78 * Daylight.st.day);
+    for (const [m, r, g, b] of tones) m.color.setRGB(r * k, g * k, b * k);
+    const rt = pmrem.fromScene(arenaScene, 0, 0.1, 1000); arenaRT?.dispose(); arenaRT = rt; arenaEnv = rt.texture;
+    for (const m of mirrors) m.envMap = arenaEnv;
+  };
   // the reflections are a picture of the sky: when it clouds over, take a new one (a few times per change of weather),
   // or wet ground in the rain would still mirror a blue sky
   rebakeEnv = () => {
     const fl = sky.material.uniforms.flash.value; sky.material.uniforms.flash.value = 0;
-    const rt = pmrem.fromScene(envScene, 0, 0.1, 1000); sky.material.uniforms.flash.value = fl;
+    const rt = pmrem.fromScene(envScene, 0, 0.1, 1000); bakeArena(); sky.material.uniforms.flash.value = fl;
     scene.environment = rt.texture; envRT.dispose(); envRT = rt;
   };
 }
@@ -3067,6 +3088,36 @@ function updateCloth(dt) {
   C.t.value += dt; C.flut.value = 0.003 + 0.0014 * Math.min(6, Math.hypot(P.vel.x, P.vel.z)) + 0.003 * Weather.rain;
   const sh = hero.sheath; if (sh && !hero.ranged) { const b = sh.userData.base ||= sh.rotation.clone(); sh.rotation.x = b.x + o.z * 3.2; sh.rotation.z = b.z - o.x * 2.6; }
 }
+// The blade's steel. What makes steel read as steel is what it mirrors: polished along its length, so a light on it is drawn
+// out across the blade (anisotropy), flat bevels that flash one after the other, and the marks of use: fine lines of the
+// whetstone, smudges, nicks along the edges, a few dark pits.
+const bladeMaps = () => bladeMaps.made ||= unseeded(() => {
+  const w = 1024, h = 128, make = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }, [rc, r] = make(), [cc, c] = make();
+  r.fillStyle = 'rgb(128,120,128)'; r.fillRect(0, 0, w, h); c.fillStyle = '#e4e7ea'; c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 900; i++) { const v = Math.random() < 0.5 ? '0,0,0' : '255,255,255', y = rand(0, h), x = rand(-200, w), l = rand(60, 500); r.fillStyle = `rgba(${v},${rand(0.04, 0.14)})`; r.fillRect(x, y, l, rand(0.4, 1.1)); c.fillStyle = `rgba(${v},${rand(0.01, 0.05)})`; c.fillRect(x, y, l, rand(0.4, 1)); }
+  for (let i = 0; i < 26; i++) { const x = rand(0, w), y = rand(0, h), q = rand(14, 60), g = r.createRadialGradient(x, y, 0, x, y, q); g.addColorStop(0, `rgba(255,255,255,${rand(0.08, 0.26)})`); g.addColorStop(1, 'rgba(255,255,255,0)'); r.fillStyle = g; r.fillRect(x - q, y - q, 2 * q, 2 * q); }
+  for (let i = 0; i < 70; i++) { const x = rand(0, w), y = rand(0, h), a = rand(-0.9, 0.9), l = rand(8, 46); for (const [g, col] of [[r, 'rgba(255,255,255,.35)'], [c, `rgba(40,44,50,${rand(0.15, 0.45)})`]]) { g.strokeStyle = col; g.lineWidth = rand(0.5, 1.1); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); } }
+  for (let i = 0; i < 150; i++) { const x = rand(0, w), y = rand(0, h), q = rand(0.5, 1.7); c.fillStyle = `rgba(58,46,38,${rand(0.25, 0.6)})`; c.beginPath(); c.arc(x, y, q, 0, 7); c.fill(); r.fillStyle = 'rgba(255,255,255,.5)'; r.beginPath(); r.arc(x, y, q, 0, 7); r.fill(); }
+  // across it (the texture's height is the blade's width): the honed edges bright and smooth, the fuller dull and darker
+  const across = (g, stops) => { const q = g.createLinearGradient(0, 0, 0, h); for (const [at, col] of stops) { q.addColorStop(at, col); q.addColorStop(1 - at, col); } g.fillStyle = q; g.fillRect(0, 0, w, h); };
+  across(c, [[0, 'rgba(255,255,255,.95)'], [0.045, 'rgba(255,255,255,.8)'], [0.07, 'rgba(70,76,84,.28)'], [0.29, 'rgba(60,66,74,.2)'], [0.345, 'rgba(255,255,255,.35)'], [0.375, 'rgba(38,42,50,.55)'], [0.5, 'rgba(50,56,64,.38)']]);
+  across(r, [[0, 'rgba(0,0,0,.6)'], [0.05, 'rgba(0,0,0,.5)'], [0.075, 'rgba(0,0,0,0)'], [0.36, 'rgba(0,0,0,0)'], [0.39, 'rgba(255,255,255,.22)'], [0.5, 'rgba(255,255,255,.16)']]);
+  const tex = (cv, srgb) => { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return { rough: tex(rc), color: tex(cc, true) };
+});
+const bladeSteel = () => mirrored(phys(0xdfe4ea, 0.5, 1, { vertexColors: true, map: bladeMaps().color, roughnessMap: bladeMaps().rough, emissive: 0x000000, envMapIntensity: 1.5, anisotropy: 0.5 }));
+// every bevel flat and its edges crisp, but each ring turned a hair, as hand-ground steel is, so that what it mirrors runs
+// along it in streaks; the texture lies once across the blade and twice along it
+function bladeFacets(geometry) {
+  const g = geometry.toNonIndexed(), p = g.attributes.position, uv = new Float32Array(p.count * 2), wide = new Map(), key = i => Math.round(p.getZ(i) * 500); g.computeVertexNormals();
+  for (let i = 0; i < p.count; i++) wide.set(key(i), Math.max(wide.get(key(i)) || 1e-4, Math.abs(p.getX(i))));
+  const n = g.attributes.normal, v = new V3();
+  for (let i = 0; i < p.count; i++) {
+    const z = p.getZ(i), w = z * 1.9; uv[i * 2] = w; uv[i * 2 + 1] = 0.5 + 0.5 * p.getX(i) / wide.get(key(i));
+    v.fromBufferAttribute(n, i); v.x *= 1.7; v.z += 0.07 * Math.sin(z * 31) + 0.06 * Math.sin(z * 53 + 1) + 0.04 * Math.sin(z * 90 + 2); v.normalize(); n.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); return g;
+}
 // Blender-built hero (tools/build_hero.py -> models/hero.glb); swapped in place of the primitive hero at load.
 function buildHeroGLB(tpl, tex = {}) {
   const vc = { vertexColors: true };
@@ -3076,9 +3127,9 @@ function buildHeroGLB(tpl, tex = {}) {
     body: std(0xffffff, 1, tex.metal ? 0.8 : 0, { ...vc, map: tex.color || null, roughnessMap: tex.metal || null, metalnessMap: tex.metal || null, envMapIntensity: 0.55,
       ...(tex.normal ? { normalMap: tex.normal, normalScale: new THREE.Vector2(1, -1) } : {}) }),
     leather: triplanarDetail(std(0x3f2718, 0.8, 0, { ...vc, ...N('leather', 1.5) }), leatherTex, 3.2, 0.3, 0.5, 0.3),
-    iron: std(0x46474a, 1.35, 0.7, { ...vc, ...N('steel', 1), roughnessMap: metalRough, envMapIntensity: 0.4 }),
+    iron: mirrored(std(0x9a9b9c, 0.72, 1, { ...vc, ...N('steel', 0.8), roughnessMap: metalRough, envMapIntensity: 1 })),
     brass: std(0x6b5230, 1.15, 0.8, { ...vc, roughnessMap: metalRough, envMapIntensity: 0.4 }),
-    metal: std(0xb8c0c8, 0.6, 1.0, { ...vc, roughnessMap: metalRough, emissive: 0x000000, envMapIntensity: 0.75 }),
+    metal: bladeSteel(),
   };
   rimHighlight(M.body, 0x9fc8ff).userData.rimC.value.multiplyScalar(0.4); // just enough to lift him off the background clothMotion(M.body);
   const model = tpl.clone(true);
@@ -3089,6 +3140,7 @@ function buildHeroGLB(tpl, tex = {}) {
     rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'), lHip: f('HipL'), lKn: f('KneeL'), rHip: f('HipR'), rKn: f('KneeR') };
   bendBody(model, f, tex.color); j.lAn = f('AnkleL'); j.rAn = f('AnkleR');
   const sword = f('Sword'), scab = f('Scabbard');
+  sword.traverse(o => { if (o.isMesh && o.material === M.metal) o.geometry = bladeFacets(o.geometry); });
   sword.removeFromParent(); scab.removeFromParent();
   const mk = z => { const o = new THREE.Object3D(); o.position.z = z; sword.add(o); return o; };
   const swordTip = mk(1.05), swordBase = mk(0.2), swordMid = mk(0.6);
@@ -3152,8 +3204,8 @@ function easeSword(dt) {
 // on his back; with the sword out it is strapped to his left forearm. Its own axes: +Z out of the front, +Y up, and the
 // forearm along X through its origin, the elbow on the +X side. A character without one hides it (hero.shield.visible = false).
 const SHIELD = {
-  back: { at: new V3(-0.045, 0.16, -0.2), turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.06, Math.PI, 0.1)) },
-  arm: { at: new V3(0, -0.15, 0), turn: new THREE.Quaternion() },
+  back: { at: new V3(-0.045, 0.19, -0.2), turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.06, Math.PI, 0.1)) },
+  arm: { at: new V3(0, -0.186, 0), turn: new THREE.Quaternion() },
   // how he holds it, in his own frame (+Z ahead, +X his left): where the elbow goes from the shoulder, how far the shield is
   // turned out to his left, and how far its top leans back
   guard: { elbow: new V3(0.06, -0.42, 0.9).normalize(), out: 0.05, lean: 0.08 },
@@ -3162,7 +3214,7 @@ const SHIELD = {
 };
 { // the front faces back and outward from a bent arm, so that raising it before the chest needs no twist of the forearm
   const a = 0.96, n = new V3(Math.cos(a), 0, -Math.sin(a)), x = new V3(0, 1, 0);
-  SHIELD.arm.at.addScaledVector(n, 0.042); // clear of the elbow cup
+  SHIELD.arm.at.addScaledVector(n, 0.032); // clear of the elbow cup
   SHIELD.arm.turn.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, new V3().crossVectors(n, x), n));
 }
 async function loadShield() {
@@ -3170,7 +3222,7 @@ async function loadShield() {
   const [g] = await Promise.all([new GLTFLoader().loadAsync('models/shield.glb'), ...['color', 'normal', 'metal'].map(async n => {
     const t = await loader.loadAsync(`textures/shield-${n}.jpg`); t.flipY = false; t.anisotropy = 8; if (n === 'color') t.colorSpace = THREE.SRGBColorSpace; T[n] = t;
   })]);
-  const mat = std(0xffffff, 1, 0.8, { map: T.color, normalMap: T.normal, normalScale: new THREE.Vector2(1, -1), roughnessMap: T.metal, metalnessMap: T.metal, envMapIntensity: 0.55 });
+  const mat = mirrored(std(0xffffff, 1, 1, { map: T.color, normalMap: T.normal, normalScale: new THREE.Vector2(1, -1), roughnessMap: T.metal, metalnessMap: T.metal, envMapIntensity: 1.1 }));
   const o = new THREE.Group(), m = g.scene.getObjectByName('Shield'); o.name = 'HeroShield'; m.material = mat; m.castShadow = m.receiveShadow = true; o.add(m);
   o.userData.grip = m.userData.grip; return o;
 }
@@ -6480,6 +6532,7 @@ async function preload() {
     popText(new V3(0, -50, 0), '', '');
   });
   await step('Sharpening the sword', 70, async () => {
+    rebakeEnv(); // what his steel mirrors, in the light of this hour
     camera.position.set(0, 4, 10); camera.lookAt(0, 1.5, 0);
     Weather.warm(true); // the rain's material too, so the first shower doesn't stall on a shader compile
     if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera);

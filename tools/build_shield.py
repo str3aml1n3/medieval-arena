@@ -1,4 +1,4 @@
-"""Builds the swordsman's shield, a small rusty iron targe, from its drawings (art/shield) and exports glTF.
+"""Builds the swordsman's shield, a small targe of battered steel, from its drawings (art/shield) and exports glTF.
 
 Run:  pip install numpy scipy Pillow && python3 tools/build_shield.py
 
@@ -11,13 +11,13 @@ runs, along X: the elbow's strap at +GRIP, the fist's at -GRIP. Writes models/sh
 """
 import json, os, struct
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage as nd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 W, C, RAD = 1024, 512, 440   # the drawings' size, middle and the plate's radius, in pixels
-M = 0.23 / RAD               # metres per pixel: 46 cm across
-DISH, ARM = 0.034, 0.060     # how far the rim lies behind the middle, and the forearm behind that
+M = 0.17 / RAD               # metres per pixel: 34 cm across
+DISH, ARM = 0.026, 0.058     # how far the rim lies behind the middle, and the forearm behind that
 AW, AH, TILE, PAD = 2048, 1024, 880, 26  # the atlas: front, back, then the two arm straps
 load = lambda n: np.asarray(Image.open(os.path.join(ROOT, 'art', 'shield', n + '.jpg')).convert('RGB')).astype(float)
 front, back = load('front'), load('back')
@@ -59,7 +59,7 @@ def add(grid, uv, flip=False, crease=40, closed=False):
 def turned(c, profile, uv, sgn, n=28):
     """Something round, from its rim to its middle: (radius in pixels, height, and where its picture is taken from if elsewhere)."""
     a = np.linspace(0, 2 * np.pi, n + 1); ring = lambda r: np.stack([c[0] + r * np.cos(a), c[1] + r * np.sin(a)], 1)
-    add(np.array([bend(ring(q[0]), q[1]) for q in profile]), uv(np.array([ring(q[-1] if len(q) > 2 else q[0]) for q in profile])), sgn < 0, 42)
+    add(np.array([bend(ring(q[0]), q[1] * 0.85) for q in profile]), uv(np.array([ring(q[-1] if len(q) > 2 else q[0]) for q in profile])), sgn < 0, 42)
 
 
 # the front in one piece, from the rolled rim in: rim, plate, raised ring, plate, the boss's plinth, its drum and its steel knob
@@ -109,7 +109,7 @@ def fill(a):  # carry the plate's own colours out past its edge, so that no back
 
 plain = back.copy()
 for x0, x1, y0, y1 in STRAPS:  # the plate behind the straps, which the drawing hides: what lies between them, carried over
-    x0, x1, y0, y1 = x0 - 14, x1 + 14, y0 - 18, y1 + 18; w = x1 - x0; d = (w + 10) * (1 if x0 < C else -1); soft = nd.gaussian_filter(np.pad(np.ones((y1 - y0 - 16, w - 16)), 8), 4)[..., None]
+    x0, x1, y0, y1 = x0 - 24, x1 + 24, y0 - 22, y1 + 22; w = x1 - x0; d = (w + 10) * (1 if x0 < C else -1); soft = nd.gaussian_filter(np.pad(np.ones((y1 - y0 - 16, w - 16)), 8), 4)[..., None]
     plain[y0:y1, x0:x1] = plain[y0:y1, x0:x1] * (1 - soft) + back[y0:y1, x0 + d:x1 + d] * soft
 img = lambda a: Image.fromarray(np.uint8(np.clip(a, 0, 255)))
 cut = lambda a: np.asarray(img(a).resize((TILE, AH), Image.LANCZOS, box=(PAD, PAD, W - PAD, W - PAD))).astype(float)
@@ -117,14 +117,21 @@ col = np.zeros((AH, AW, 3)); col[:, :TILE] = cut(fill(front)); col[:, TILE:2 * T
 for i, (x0, x1, y0, y1) in enumerate(STRAPS):
     s = np.asarray(img(back).resize((140, 1024), Image.LANCZOS, box=(x0 + 4, y0 + 6, x1 - 4, y1 - 6))).astype(float); g = s.mean(2, keepdims=True); steel = np.clip((40 - np.ptp(s, 2)) / 15, 0, 1)[..., None]
     col[:, 2 * TILE + 4 + i * 140:2 * TILE + 144 + i * 140] = s * steel + (1 - steel) * (g * 0.62 + (s - g) * 0.36)  # old dark leather, not rust
-# rust is orange and dull, bare iron grey: that is what tells them apart
-col = col.mean(2, keepdims=True) * 0.1 + col * 0.9  # the redrawn 3/4 view has its rust a little browner
-sat = np.ptp(nd.gaussian_filter(col, (1.5, 1.5, 0)), 2); lum = col.mean(2); iron = nd.gaussian_filter(np.clip((46 - sat) / 30, 0, 1), 0.8)
+# rust is brown and dull, bare steel grey: that is what tells them apart
+sat = np.ptp(nd.gaussian_filter(col, (1.5, 1.5, 0)), 2); lum = col.mean(2); iron = nd.gaussian_filter(np.clip((21 - sat) / 8, 0, 1), 0.8); iron[:, 2 * TILE:] = nd.gaussian_filter(np.clip((30 - sat[:, 2 * TILE:]) / 10, 0, 1) * (lum[:, 2 * TILE:] > 90), 0.8)
+rng = np.random.default_rng(1); noise = lambda s: (lambda n: n / n.std())(nd.gaussian_filter(rng.normal(size=lum.shape), s))
 flat = np.clip(lum / np.maximum(nd.gaussian_filter(lum, 30), 1) - 1, -1, 1)
-rough = (0.93 - 0.42 * iron) * (1 - 0.15 * flat); col = col * (1 + iron * 0.25)[..., None]
-# fine relief: pits, scratches and seams are the dark marks, and rust stands up in a crust; the broad shapes are in the mesh already
-rng = np.random.default_rng(1); grain = nd.gaussian_filter(rng.normal(size=lum.shape), 1.3) * 2.2 + nd.gaussian_filter(rng.normal(size=lum.shape), 3.5) * 7
-hgt = nd.gaussian_filter(np.clip(lum - nd.gaussian_filter(lum, 7), -34, 20), 0.9) * 0.034 + grain * (1 - iron) * 0.38; hgt[:, 2 * TILE:] *= 0.3
+# steel: what it reflects makes its look, so its own colour is light and even, and its polish is worn in patches, with hammer marks
+# under it and scratches across it
+col = lum[..., None] + (col - lum[..., None]) * np.where(np.arange(AW) < 2 * TILE, 1.7, 1)[None, :, None]; col[:, :2 * TILE] *= 1.3
+steel = np.clip(178 + (lum - nd.gaussian_filter(lum, 40)) * 1.15, 40, 245)[..., None] * np.array([0.97, 0.985, 1.0]); col = col * (1 - iron[..., None]) + steel * iron[..., None]
+scratch = Image.new('L', (AW, AH)); pen = ImageDraw.Draw(scratch)
+for _ in range(420):
+    x, y, a, l = rng.uniform(0, 2 * TILE), rng.uniform(0, AH), rng.normal(0.9, 0.7), rng.exponential(45) + 10; pen.line((x, y, x + l * np.cos(a), y + l * np.sin(a)), fill=int(rng.uniform(60, 220)), width=1)
+scratch = nd.gaussian_filter(np.asarray(scratch).astype(float), 0.6) / 255
+polish = np.clip(0.4 + 0.07 * noise(28) + 0.03 * noise(5) + 0.16 * scratch, 0.2, 0.62); rough = (0.9 * (1 - iron) + polish * iron) * (1 - 0.12 * flat)
+# fine relief: pits, cuts and seams are the dark marks, and rust stands up in a crust; the broad shapes are in the mesh already
+hgt = nd.gaussian_filter(np.clip(lum - nd.gaussian_filter(lum, 7), -34, 20), 0.9) * 0.026 + (noise(1.3) * 0.35 + noise(3.5) * 0.3) * (1 - iron) + iron * (noise(13) * 0.34 - scratch * 0.5); hgt[:, 2 * TILE:] *= 0.3
 nx, ny = -nd.sobel(hgt, 1) / 4, nd.sobel(hgt, 0) / 4; nor = np.stack([nx, ny, np.ones_like(nx)], 2); nor /= np.linalg.norm(nor, axis=2, keepdims=True)
 for n, a, q in (('color', col, 86), ('normal', nor * 127.5 + 127.5, 82), ('metal', np.stack([np.zeros_like(rough), rough * 255, iron * 255], 2), 80)):
     img(a).save(os.path.join(ROOT, 'textures', f'shield-{n}.jpg'), quality=q, subsampling=0 if n == 'normal' else 2)
