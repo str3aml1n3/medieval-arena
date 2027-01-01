@@ -11,12 +11,14 @@ THREE_VER = '0.160.0'
 THREE_TGZ = f'https://registry.npmjs.org/three/-/three-{THREE_VER}.tgz'
 SF_URL = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/'
 SF_MIRRORS = [SF_URL, 'https://cdn.jsdelivr.net/gh/gleitz/midi-js-soundfonts@gh-pages/FluidR3_GM/']
-FILES = ['index.html', 'game.js', 'net.js', 'characters.js', 'version.js', 'vendor/peerjs.min.js', 'vendor/peerjs.LICENSE', 'favicon.ico', 'apple-touch-icon.png', 'icon-512.png',
-         'models/hero.glb', 'models/archer.glb', 'models/wizard.glb', 'models/shield.glb', 'models/thornbeak.glb', 'models/ogre.glb',
+FILES = ['index.html', 'game.js', 'net.js', 'characters.js', 'vr-arms.js', 'version.js', 'vendor/peerjs.min.js', 'vendor/peerjs.LICENSE', 'favicon.ico', 'apple-touch-icon.png', 'icon-512.png',
+         'models/hero.glb', 'models/archer.glb', 'models/wizard.glb', 'models/shield.glb', 'models/thornbeak.glb', 'models/ogre.glb', 'models/vr-arms.glb',
          'textures/loading-wide.jpg', 'textures/loading-tall.jpg',
          *(f'textures/hero-{n}.jpg' for n in ('color', 'normal', 'metal', 'leather', 'steel')),
+         *(f'textures/{who}-{n}.jpg' for who in ('archer', 'wizard') for n in ('color', 'normal', 'metal')),
          *(f'textures/shield-{n}.jpg' for n in ('color', 'normal', 'metal')),
          *(f'textures/ogre-{n}.jpg' for n in ('color', 'normal', 'rough')),
+         *(f'textures/vr-{n}.jpg' for n in ('hand-color', 'hand-normal', 'sword-color', 'sword-normal', 'sword-metal', 'archer-color', 'archer-normal', 'wizard-color', 'wizard-normal')),
          *(f'textures/thornbeak-{n}.jpg' for n in ('color', 'ashen', 'bloodcrest', 'normal', 'rough'))]
 
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
