@@ -2530,6 +2530,18 @@ const SFX = {
     for (let i = 0, t = 0; i < 6; i++, t += rand(0.015, 0.07)) nz({ dur: rand(0.02, 0.06), type: 'highpass', f0: rand(2500, 4500), f1: 1400, gain: 0.035 * near, delay: t, pan });
     nz({ dur: 1.4, type: 'lowpass', f0: 260, f1: 50, gain: 0.08 * near, attack: 0.15, delay: rand(0.3, 0.7), pan: pan * 0.5 });
   },
+  // the ogre: a roar from the bottom of his chest, grunts, footfalls, the club through the air and into the ground
+  roar(p = 1, dur = 1.2) {
+    voice({ dur, pitch: [58 * p, 92 * p, 104 * p, 96 * p, 74 * p, 52 * p], amp: [0, 0.8, 1, 1, 0.7, 0.3, 0], vowels: ['o', 'a', 'a', 'a', 'o', 'uh'], creak: [0.6, 0.45, 0.35, 0.45, 0.7, 0.9], breath: [0.7, 0.4, 0.35, 0.4, 0.6, 0.5, 0.2], effort: 0.95, gain: 0.5 });
+    tn({ dur: dur * 0.9, type: 'sawtooth', f0: 74 * p, f1: 44 * p, gain: 0.12, lp: 420, vib: 9, vibF: 24, attack: 0.06 }); nz({ dur: dur * 0.9, type: 'lowpass', f0: 620, f1: 180, gain: 0.14, attack: 0.08 });
+  },
+  grunt(p = 1) { p *= rand(0.92, 1.08); voice({ dur: 0.36, pitch: [66 * p, 88 * p, 62 * p], amp: [0, 0.9, 0.6, 0], vowels: ['uh', 'o', 'uh'], creak: [0.5, 0.4, 0.8], breath: [0.6, 0.35, 0.5, 0.3], effort: 0.6, gain: 0.42 }); },
+  stomp(g = 1) { tn({ dur: 0.2, f0: 62, f1: 30, gain: 0.5 * g }); nz({ dur: 0.16, type: 'lowpass', f0: 240, f1: 70, gain: 0.36 * g }); },
+  sweep() { nz({ dur: 0.42, f0: 190, f1: 760, q: 0.9, gain: 0.5, attack: 0.1 }); nz({ dur: 0.34, type: 'lowpass', f0: 380, f1: 120, gain: 0.25, attack: 0.08 }); },
+  slam() {
+    tn({ dur: 0.9, f0: 92, f1: 22, gain: 1 }); tn({ dur: 0.16, f0: 210, f1: 70, gain: 0.5 }); nz({ dur: 0.5, type: 'lowpass', f0: 1100, f1: 60, gain: 0.75 });
+    for (let i = 0; i < 5; i++) nz({ dur: 0.06, f0: rand(500, 1300), f1: 300, q: 2, gain: 0.08, delay: 0.14 + i * rand(0.04, 0.09) }); // clods coming down again
+  },
   whiff() { nz({ dur: 0.22, f0: 600, f1: 1600, q: 0.8, gain: 0.18 }); },
   lockSwitch() { tn({ dur: 0.06, f0: 1900, f1: 1300, gain: 0.04 }); },
   // knocked flat on the back: the body slapping into the sand, the wind knocked out of him
@@ -3337,7 +3349,7 @@ const beasts = [];
 // A pack takes turns: at most two birds press the attack at once, only one of them with a charge, while the rest keep
 // circling until there is room. Otherwise four birds could all strike together, which no parry or step can answer.
 const PACK_ATTACKERS = 2;
-const PRESSING = new Set(['approach', 'peckWind', 'peck', 'peckRec', 'lungeWind', 'lunge']);
+const PRESSING = new Set(['approach', 'peckWind', 'peck', 'peckRec', 'lungeWind', 'lunge', 'rushWind', 'rush']);
 const tmpPanV = new V3(), tmpSole = new V3();
 const FALL_T = 0.55; // seconds of game time a killed bird takes to hit the ground
 // How far over a falling body is, `t` seconds into a fall that takes `T`: slowly at first, then faster and faster, and it
@@ -3346,15 +3358,7 @@ const toppled = (t, T, push = 0) => { const u = t / T, v = (u - 1) / 0.45; retur
 class Beast {
   constructor(level, x, delay, kind) {
     this.level = level;
-    const ki = kind ?? Math.min(PALETTES.length - 1, Math.floor((level - 1) / 2)), pal = PALETTES[ki];
-    this.name = pal.name;
-    // each kind has its own size and build: the plain Thornbeak is chest-high to the hero, the Ashen one stands as tall
-    // as his shoulder and is long-legged and lean, the Bloodcrest is a head taller than him and heavy-set. Within a
-    // kind they grow a little with the round, and no two birds in a pack are quite the same size.
-    const SIZE = [0.8, 1.0, 1.2], BUILD = [[1, 1], [0.94, 1.08], [1.1, 0.97]]; // [width & length, height]
-    this.s = SIZE[ki] * (1 + Math.min(level, 9) * 0.008) * rand(0.96, 1.04);
-    this.rig = buildBeast(this.s, pal, BUILD[ki]); this.rig.root.userData.occluder = true; scene.add(this.rig.root);
-    this.pal = pal;
+    this.build(level, kind); this.rig.root.userData.occluder = true; scene.add(this.rig.root);
     this.pos = new V3(x, 0, -19.5); this.yaw = 0; this.vel = new V3();
     this.maxHp = Math.round(190 * (1 + 0.22 * (level - 1))); this.hp = this.maxHp; this.ghostHp = this.hp;
     this.dmgMul = 1 + 0.12 * (level - 1); this.aggr = Math.min(1.6, 1 + 0.1 * (level - 1));
@@ -3368,6 +3372,18 @@ class Beast {
     // how well it reads the hero's wind-ups (medieval-sim's `skill`): rare at first, a real threat by round six
     this.skill = Math.min(0.45, 0.04 + 0.07 * (level - 1)); this.reacted = -1;
     this.rig.root.position.copy(this.pos);
+  }
+  // its name, size and model
+  build(level, kind) {
+    const ki = kind ?? Math.min(PALETTES.length - 1, Math.floor((level - 1) / 2)), pal = PALETTES[ki];
+    this.name = pal.name;
+    // each kind has its own size and build: the plain Thornbeak is chest-high to the hero, the Ashen one stands as tall
+    // as his shoulder and is long-legged and lean, the Bloodcrest is a head taller than him and heavy-set. Within a
+    // kind they grow a little with the round, and no two birds in a pack are quite the same size.
+    const SIZE = [0.8, 1.0, 1.2], BUILD = [[1, 1], [0.94, 1.08], [1.1, 0.97]]; // [width & length, height]
+    this.s = SIZE[ki] * (1 + Math.min(level, 9) * 0.008) * rand(0.96, 1.04);
+    this.rig = buildBeast(this.s, pal, BUILD[ki]);
+    this.pal = pal;
   }
   // the foot that has just come down leaves its print
   track() { const e = lowFoot(this.rig.lAn, this.rig.rAn).matrixWorld.elements; Marks.claw(e[12] + Math.sin(this.yaw) * 0.2 * this.s, e[14] + Math.cos(this.yaw) * 0.2 * this.s, this.yaw, this.s); }
@@ -3511,6 +3527,11 @@ class Beast {
         }
         break;
     }
+    this.move(dt, want, face, faceK, velK);
+    this.animate(dt, dist, yawP);
+  }
+  // eases towards the speed and heading it wants, and stays inside the palisade
+  move(dt, want, face, faceK, velK) {
     if (this.state !== 'hop' && this.state !== 'stagger' && this.state !== 'lungeRec' && this.state !== 'dead' || velK > 4) {
       this.vel.x = damp(this.vel.x, want.x, velK, dt); this.vel.z = damp(this.vel.z, want.z, velK, dt);
     } else { this.vel.x = damp(this.vel.x, 0, velK, dt); this.vel.z = damp(this.vel.z, 0, velK, dt); }
@@ -3521,7 +3542,6 @@ class Beast {
       if (l > ARENA_R - this.radius * 0.6) { const k = (ARENA_R - this.radius * 0.6) / l; this.pos.x *= k; this.pos.z *= k; }
       keepOut(this.pos, this.radius * 0.7);
     }
-    this.animate(dt, dist, yawP);
   }
   animate(dt, dist, yawP) {
     const R = this.rig, st = this.state, t = this.t;
@@ -3577,6 +3597,11 @@ class Beast {
       L.vx += (((rush - (L.rush ?? rush)) * 0.35 + (this.flash > 0 ? -0.5 : 0) - L.x) * 130 - L.vx * 8) * h; L.x += L.vx * h; L.rush = damp(L.rush ?? rush, rush, 7, dt);
     }
     R.tail.rotation.y += L.y; R.tail.rotation.x += L.x; R.n2.rotation.y -= L.y * 0.25;
+    this.settle(dt);
+  }
+  // after the pose: squash and stretch, standing on the ground, falling when killed, hit flash, glowing eyes
+  settle(dt) {
+    const R = this.rig, st = this.state;
     // squash and stretch: hits and landings squash it, the charge and the peck draw it out along its line, the crouch
     // before a charge gathers it
     const S0 = R.base ||= R.root.scale.clone(); springSquash(this, dt);
@@ -3595,7 +3620,7 @@ class Beast {
     }
     if (st === 'dead') {
       const fall = toppled(this.deadT, FALL_T); // onto its side
-      R.root.rotation.z = this.dieRoll * fall;
+      if (R.onBack) R.root.rotation.set(-1.4 * fall, this.yaw, 0, 'YXZ'); else R.root.rotation.z = this.dieRoll * fall;
       // the fallen sink into the arena floor at the end of the breather, instead of blinking out at the next gong
       const sink = game.state === 'between' ? clamp(1 - game.betweenT / 1.5, 0, 1) : 0;
       R.root.position.y = groundH(this.pos.x, this.pos.z) + ((R.lie || 0.55) * Math.sin(1.4 * fall) / Math.sin(1.4) - 1.6 * sink * sink) * this.s;
@@ -3603,12 +3628,228 @@ class Beast {
     const f = this.flash > 0 ? this.flash / 0.12 * (R.flash || 1) : 0;
     // focus highlight (as in medieval-sim): the locked beast glows a soft, breathing gold; the one you'd lock next, fainter
     this.hlv = damp(this.hlv || 0, this.hl || 0, 10, dt);
-    const h = this.hlv * (0.7 + 0.3 * Math.sin(time * 6));
+    const h = this.hlv * (0.7 + 0.3 * Math.sin(time * 6)) * (R.rim ?? 1);
     for (const m of R.flashMats) { if (m.userData.hl) { m.userData.hl.value = h; m.userData.fl.value = f; } } // hit flash; lock-on rim
-    const tele = st === 'lungeWind' || st === 'peckWind' ? 1 : 0;
+    const tele = st.endsWith('Wind') ? 1 : 0;
     R.M.eye.emissiveIntensity = damp(R.M.eye.emissiveIntensity, st === 'dead' ? 0 : (R.glow || 2.4) + tele * (R.glow ? 1.6 : 5), 10, dt);
   }
   dispose() { scene.remove(this.rig.root); this.rig.skin?.skeleton.dispose(); }
+}
+
+// ============================================================ the club ogre
+// Sculpted in code, painted over by image generation from every side (tools/build_ogre.py → models/ogre.glb): one skinned
+// mesh on named joints, and his club. He was painted with his arms held out, so the arm joints carry `bind`, their turn
+// about Z in that pose; with every joint at 0 his arms hang straight down and the club points forward out of his fist.
+let ogreTemplate = null;
+const OGRE_JOINTS = ['Body', 'Chest', 'Belly', 'Head', 'Jaw', 'ShoulderL', 'ElbowL', 'HandL', 'ShoulderR', 'ElbowR', 'HandR', 'HipL', 'KneeL', 'AnkleL', 'HipR', 'KneeR', 'AnkleR'];
+const OGRE_SOLE = [new V3(0, -0.125, 0.3), new V3(0, -0.125, -0.15)];
+async function loadOgre() {
+  const N = {}, loader = new THREE.TextureLoader();
+  const [glb] = await Promise.all([new GLTFLoader().loadAsync('models/ogre.glb'), ...['color', 'normal', 'rough'].map(async n => {
+    try {
+      const t = await loader.loadAsync(`textures/ogre-${n}.jpg`); t.anisotropy = 8; t.flipY = false; N[n] = t;
+      if (n === 'color') t.colorSpace = THREE.SRGBColorSpace;
+    } catch (e) { console.warn(`ogre-${n}.jpg failed to load`, e); }
+  })]);
+  const model = glb.scene, skin = model.getObjectByName('Skin'), club = model.getObjectByName('Club'), bones = OGRE_JOINTS.map(n => model.getObjectByName(n));
+  for (const b of bones) b.rotation.z = b.userData.bind || 0;
+  model.updateMatrixWorld(true);
+  const inverses = bones.map(b => b.matrixWorld.clone().invert()), geometry = skinGeometry(skin.geometry);
+  for (const b of bones) b.rotation.z = 0;
+  skin.removeFromParent(); club.removeFromParent();
+  return { model, geometry, club: club.geometry, grip: new V3(...model.getObjectByName('HandR').userData.grip), inverses, N };
+}
+// the plain stand-in, if his model fails to load: the same joints, from primitives
+function ogrePrimitive() {
+  const M = { skin: rimHighlight(std(0x707a5c, 0.85)), eye: std(0x6a3c08, 0.35, 0, { emissive: 0xff8a10, emissiveIntensity: 0.5 }) }, hide = std(0x4a3626, 0.95), model = new THREE.Group(), J = {};
+  const at = { Body: [null, 0, 0.95, 0], Chest: ['Body', 0, 0.37, -0.05], Belly: ['Body', 0, 0.23, 0.05], Head: ['Chest', 0, 0.5, 0.15], Jaw: ['Head', 0, 0.09, 0.14], ShoulderL: ['Chest', 0.56, 0.34, 0.03], ElbowL: ['ShoulderL', 0, -0.5, 0], HandL: ['ElbowL', 0, -0.46, 0], HipL: ['Body', 0.27, -0.11, 0], KneeL: ['HipL', 0, -0.37, 0.05], AnkleL: ['KneeL', 0, -0.34, -0.07] };
+  for (const n of OGRE_JOINTS) { const [p, x, y, z] = at[n.replace(/R$/, 'L')], o = J[n] = new THREE.Group(); o.name = n; o.position.set(n.endsWith('R') ? -x : x, y, z); (p ? J[n.endsWith('R') && p.endsWith('L') ? p.replace(/L$/, 'R') : p] : model).add(o); }
+  mesh(sphere(0.55, 18, 14), M.skin, J.Belly, [0, -0.03, 0.14], [0, 0, 0], [1, 0.8, 0.92]); mesh(sphere(0.48, 16, 12), M.skin, J.Chest, [0, 0.18, 0], [0, 0, 0], [1.1, 0.75, 0.72]);
+  mesh(sphere(0.21, 14, 12), M.skin, J.Head, [0, 0.1, 0.12]); mesh(new THREE.CylinderGeometry(0.47, 0.56, 0.42, 14, 1, true), hide, J.Body, [0, -0.27, 0]).material.side = THREE.DoubleSide;
+  for (const s of [1, -1]) {
+    const q = s > 0 ? 'L' : 'R'; mesh(sphere(0.03, 8, 6), M.eye, J.Head, [s * 0.08, 0.16, 0.3]);
+    mesh(capsule(0.17, 0.34), M.skin, J['Shoulder' + q], [0, -0.22, 0]); mesh(capsule(0.13, 0.32), M.skin, J['Elbow' + q], [0, -0.22, 0]); mesh(sphere(0.12), M.skin, J['Hand' + q], [0, -0.1, 0]);
+    mesh(capsule(0.19, 0.2), M.skin, J['Hip' + q], [0, -0.16, 0]); mesh(capsule(0.14, 0.2), hide, J['Knee' + q], [0, -0.16, 0]); mesh(sphere(0.12), M.skin, J['Ankle' + q], [0, -0.05, 0.08], [0, 0, 0], [1, 0.6, 1.8]);
+  }
+  const club = new THREE.Group(); club.position.set(0, -0.12, 0); J.HandR.add(club); mesh(new THREE.CylinderGeometry(0.18, 0.05, 1.7, 10), darkWood, club, [0, 0, 0.65], [Math.PI / 2, 0, 0]);
+  model.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return { model, M };
+}
+function buildOgre(scale) {
+  const T = ogreTemplate, root = new THREE.Group(), { model, M } = T ? { model: T.model.clone(true), M: null } : ogrePrimitive(); root.add(model);
+  const f = n => model.getObjectByName(n), r = { root, model, M, club: null };
+  if (T) {
+    const paint = { map: T.N.color || null, roughnessMap: T.N.rough || null, metalnessMap: T.N.rough || null, envMapIntensity: 0.5, ...(T.N.normal ? { normalMap: T.N.normal, normalScale: new THREE.Vector2(1.1, 1.1) } : {}) };
+    r.M = { skin: rimHighlight(std(0xffffff, 1, T.N.rough ? 1 : 0, paint)), eye: std(0x5a3206, 0.35, 0, { emissive: 0xff8a10, emissiveIntensity: 0.4 }), pupil: std(0x080503, 0.25, 0) };
+    const skin = r.skin = new THREE.SkinnedMesh(T.geometry, r.M.skin), club = new THREE.Mesh(T.club, r.M.skin);
+    skin.castShadow = skin.receiveShadow = club.castShadow = club.receiveShadow = true; skin.frustumCulled = false;
+    model.add(skin); skin.bind(new THREE.Skeleton(OGRE_JOINTS.map(f), T.inverses), new THREE.Matrix4());
+    club.position.copy(T.grip); f('HandR').add(club); f('Eyes').material = r.M.eye; f('Pupils').material = r.M.pupil;
+  }
+  Object.assign(r, { body: f('Body'), chest: f('Chest'), belly: f('Belly'), head: f('Head'), jaw: f('Jaw'), lSh: f('ShoulderL'), lEl: f('ElbowL'), lHa: f('HandL'), rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'),
+    lHip: f('HipL'), lKn: f('KneeL'), lAn: f('AnkleL'), rHip: f('HipR'), rKn: f('KneeR'), rAn: f('AnkleR') });
+  r.tip = new THREE.Object3D(); r.tip.position.set(T ? T.grip.x : 0, T ? T.grip.y : -0.12, 1.35); r.rHa.add(r.tip); // the club's head
+  root.scale.setScalar(scale); r.flashMats = [r.M.skin]; r.glow = 0.4; r.flash = 0.45; r.lie = 0.4; r.onBack = true; r.rim = 0.5; r.sole = OGRE_SOLE;
+  return r;
+}
+// Poses: [x, y, z] turns of the joints. b = hips, c = chest, h = head, j = jaw; r* = the club arm, l* = the other.
+const OGRE_POSE = {
+  idle: { by: 0, b: [0.02, 0, 0], c: [0.04, 0, 0], h: [0.02, 0, 0], j: 0, rs: [-0.3, 0, -0.42], re: -1.05, rw: [0.25, 0, 0], ls: [0.05, 0, 0.4], le: -0.45 },
+  // the slam: club hauled up behind his head, then brought down in front of him, where it sticks for a moment
+  slamW: { by: 0.03, b: [-0.14, 0, 0], c: [-0.24, -0.15, 0], h: [0.25, 0, 0], j: 0.3, rs: [-2.55, 0, -0.12], re: -0.75, rw: [0.6, 0, 0], ls: [-1.5, 0, 0.5], le: -0.9 },
+  slamS: { by: -0.12, b: [0.34, 0, 0], c: [0.42, 0.2, 0], h: [-0.45, 0, 0], j: 0.42, rs: [-1.15, 0.15, -0.02], re: -0.2, rw: [1.05, 0, 0], ls: [0.5, 0, 0.75], le: -0.6 },
+  // the sweep: wound up to his right, then flat across in front of him
+  sweepW: { by: -0.04, b: [0.05, -0.3, 0], c: [0.1, -0.75, 0], h: [0, 0.8, 0], j: 0.15, rs: [0, -0.35, -1.15], re: -0.25, rw: [1.15, 0, 0], ls: [-0.7, 0, 0.35], le: -1.1 },
+  sweepS: { by: -0.06, b: [0.16, 0.35, 0], c: [0.18, 0.7, 0], h: [-0.1, -0.7, 0], j: 0.35, rs: [0, 1.25, -1.1], re: -0.15, rw: [1.25, 0, 0], ls: [0.4, 0, 0.9], le: -0.5 },
+  // the belly charge
+  rushW: { by: -0.1, b: [-0.1, 0, 0], c: [-0.28, 0, 0], h: [-0.1, 0, 0], j: 0.5, rs: [0.5, 0, -0.7], re: -0.9, rw: [0.3, 0, 0], ls: [0.5, 0, 0.8], le: -0.9 },
+  rush: { by: -0.06, b: [0.3, 0, 0], c: [-0.06, 0, 0], h: [-0.25, 0, 0], j: 0.45, rs: [0.75, 0, -0.75], re: -0.7, rw: [0.5, 0, 0], ls: [0.7, 0, 0.85], le: -0.8 },
+  hurt: { by: -0.05, b: [-0.16, 0, 0], c: [-0.3, 0.25, 0], h: [-0.3, 0.2, 0], j: 0.5, rs: [0.15, 0, -0.75], re: -0.7, rw: [0.5, 0, 0], ls: [-0.9, 0, 0.35], le: -1.5 },
+  taunt: { by: 0, b: [-0.06, 0, 0], c: [-0.18, 0, 0], h: [-0.2, 0, 0], j: 0.4, rs: [-2.5, 0, -0.5], re: -0.5, rw: [0.6, 0, 0], ls: [-0.5, 0, 0.9], le: -1.4 },
+  dead: { by: 0, b: [0, 0, 0], c: [-0.1, 0, 0], h: [-0.3, 0.4, 0], j: 0.4, rs: [0.1, 0, -1.25], re: -0.1, rw: [1.45, 0, 0], ls: [0.1, 0, 1.1], le: -0.3 },
+};
+const SLAM = { wind: 1.0, fall: 0.2, rec: 1.25, reach: 1.8, blast: 1.75 }, SWEEP = { wind: 0.72, swing: 0.34, rec: 0.75, reach: 2.45 }, RUSH = { wind: 0.85, dur: 1.6, speed: 8.2 };
+// Big, fat and slow. He has names for his strikes the rest of the game knows from the birds: 'peck' is the sweep (a light
+// blow, cheap to parry), 'lunge' the slam and 'rush' the belly charge (heavy ones, they knock the hero down). He shrugs
+// off light cuts until enough of them land close together, turns slowly, so he can be circled, and his club sticks in the
+// ground after a slam: that is when to hit him.
+class Ogre extends Beast {
+  constructor(level = 1, x = 0, delay = 0) {
+    super(level, x, delay);
+    this.maxHp = Math.round(430 * (1 + 0.16 * (level - 1))); this.hp = this.ghostHp = this.maxHp;
+    this.radius = 0.66 * this.s; this.poise = 0; this.pitch = rand(0.92, 1.05); this.struck = false; this.turned = 0;
+    this.trailAt = new V3(); this.jig = 0; this.jigV = 0;
+  }
+  build() { this.name = 'CLUB OGRE'; this.pal = PALETTES[0]; this.s = 1.36 * rand(0.98, 1.03); this.rig = buildOgre(this.s); }
+  track() { const e = lowFoot(this.rig.lAn, this.rig.rAn).matrixWorld.elements; Marks.scuff(e[12], e[14], this.yaw, 0.5 * this.s); }
+  takeHit(dmg, dir, heavy, flank = false) {
+    if (this.dead) return;
+    const open = this.state === 'lungeRec' && this.struck; if (open) dmg = Math.round(dmg * 1.25); // while his club is stuck
+    this.hp -= dmg; this.flash = 0.12; this.hitDir = dir.clone();
+    const hp = this.pos.clone().add(new V3(0, 1.05 * this.s, 0)).addScaledVector(dir, -0.55 * this.s), kill = this.hp <= 0, power = kill ? 1.8 : heavy ? 1.2 : flank ? 0.9 : 0.55;
+    popText(hp, String(dmg), heavy || open ? 'crit' : ''); bloodBurst(hp, dir, heavy ? 34 : 20);
+    hitStop = Math.max(hitStop, kill ? 0.19 : heavy ? 0.13 : 0.07); shake = Math.max(shake, heavy || kill ? 0.5 : 0.25); SFX.hit(heavy);
+    impact(hp, dir, power); squash(this, 0.04 + 0.05 * power); this.jigV += 5 + 4 * power; cameraPunch(dir, power);
+    if (kill) { this.die(dir); return; }
+    this.poise = (time - this.lastHit < 2.6 ? this.poise : 0) + dmg * (flank ? 1.6 : 1); this.lastHit = time;
+    if (Math.random() < 0.5) SFX.grunt(this.pitch);
+    const busy = this.state === 'lunge' || this.state === 'rush' || this.state === 'peck'; // mid-blow nothing stops him
+    if (!busy && (heavy || this.poise > 78)) {
+      this.poise = 0; this.setState('stagger'); this.stagDur = heavy ? 0.85 : 0.65; this.vel.addScaledVector(dir, heavy ? 2.6 : 1.6); SFX.roar(this.pitch * 1.15, 0.55);
+    }
+  }
+  onBlocked(heavy) {
+    if (heavy) { this.vel.multiplyScalar(-0.25); if (this.state === 'rush') this.setState('lungeRec'); } // a parried slam still lands beside the hero
+    else { this.setState('stagger'); this.stagDur = 0.6; this.vel.copy(this.forward()).multiplyScalar(-1.6); }
+  }
+  die(dir) { this.dead = true; this.hp = 0; this.setState('dead'); this.vel.copy(dir).multiplyScalar(1.5); SFX.roar(this.pitch * 0.8, 1.5); slowMo = 1.1; onBeastDeath(); }
+  decide(dist) {
+    for (const e of beasts) if (e !== this && !e.dead && (e.state === 'lunge' || e.state === 'lungeWind')) { this.think = this.t + rand(0.3, 0.6); return; }
+    if (dist > 5 && dist < 12.5 && Math.random() < 0.5 * this.aggr) { this.setState('rushWind'); SFX.roar(this.pitch, 0.85); } else this.setState('approach');
+  }
+  strike(slam) { this.struck = false; this.setState(slam ? 'lungeWind' : 'peckWind'); this.pw = (slam ? SLAM.wind : SWEEP.wind) / Math.sqrt(this.aggr); SFX.grunt(this.pitch * 0.9); }
+  // where the club's head comes down
+  slamPoint(out) { return out.copy(this.forward()).multiplyScalar(SLAM.reach * this.s).add(this.pos); }
+  slam() {
+    const p = this.slamPoint(new V3()); p.y = groundH(p.x, p.z); this.struck = true;
+    SFX.slam(); dust(p, 26, 1.1, 2.2); Marks.scuff(p.x, p.z, this.yaw, 2.1); Marks.scuff(p.x, p.z, this.yaw + 1.6, 1.7);
+    for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2; fxDust.emit(tmpV.set(p.x + Math.cos(a) * 0.5, p.y + 0.1, p.z + Math.sin(a) * 0.5), tmpV2.set(Math.cos(a) * 5.5, 0.5, Math.sin(a) * 5.5), [0.42, 0.35, 0.26], 0.55, 0.8, 0.1, 3.2, 0.9, 0.4); } // a ring of dust runs out along the ground
+    const near = Math.hypot(P.pos.x - p.x, P.pos.z - p.z); shake = Math.max(shake, 0.75 * clamp(1.5 - near / 9, 0.25, 1)); this.jigV += 9;
+    if (near < SLAM.blast + 0.25 && P.jy < 0.45) hitPlayer(this, Math.round(26 * this.dmgMul * rand(0.92, 1.08)), true); // a well-timed jump clears it
+  }
+  update(dt) {
+    this.t += dt; this.iframes = Math.max(0, this.iframes - dt); this.flash = Math.max(0, this.flash - dt);
+    const dx = P.pos.x - this.pos.x, dz = P.pos.z - this.pos.z, dist = Math.hypot(dx, dz), yawP = Math.atan2(dx, dz), dirP = new V3(dx, 0, dz).divideScalar(Math.max(dist, 1e-3));
+    const want = new V3(), fwd = this.forward().clone(), err = Math.abs(angWrap(yawP - this.yaw)), pDead = P.state === 'dead', gap = dist - this.radius;
+    let face = yawP, faceK = 2.6, velK = 5;
+    switch (this.state) {
+      case 'wait': face = 0; if (this.t > 0) this.setState('enter'); break;
+      case 'enter': want.copy(fwd).multiplyScalar(2.9); face = this.pos.z < -16 ? 0 : yawP;
+        if (this.pos.z > -12.8 || this.t > 4) { this.setState('taunt'); SFX.roar(this.pitch, 1.3); } break;
+      case 'taunt': // beats his chest: when he comes in, and over a fallen hero
+        if (this.t > 1.5 && !pDead) { this.setState('circle'); this.think = rand(0.3, 0.8); }
+        else if (pDead && this.t > 3.5) { this.t = 0; SFX.roar(this.pitch, 1.2); } break;
+      case 'circle':
+        want.copy(dirP).multiplyScalar(clamp((dist - 4.6) * 1.1, -1.6, 2)).add(new V3(-dirP.z, 0, dirP.x).multiplyScalar(this.cdir * 1.1));
+        if (pDead) { this.setState('taunt'); SFX.roar(this.pitch, 1.2); break; }
+        if (this.t > this.think) this.decide(dist); break;
+      case 'approach':
+        want.copy(dirP).multiplyScalar(3.1 * Math.min(1.25, this.aggr));
+        if (gap < 1.55 && err < 0.9) this.strike(Math.random() < 0.5); // close: either
+        else if (gap < 2.1 && err < 0.35 && Math.random() < dt * 4) this.strike(true);
+        else if (this.t > 4.5 || pDead) { this.setState('circle'); this.think = rand(0.3, 0.8); } break;
+      case 'peckWind': faceK = 3.2; velK = 8; want.copy(fwd).multiplyScalar(gap > 1.3 ? 1.4 : 0);
+        if (this.t >= this.pw) { this.setState('peck'); SFX.sweep(); } break;
+      case 'peck': faceK = 0.5; velK = 10; want.copy(fwd).multiplyScalar(1.5);
+        if (!this.hitDone && this.t > SWEEP.swing * 0.35 && dist < SWEEP.reach * this.s && err < 1.35) { this.hitDone = true; hitPlayer(this, Math.round(16 * this.dmgMul * rand(0.9, 1.1)), false); }
+        if (this.state === 'peck' && this.t >= SWEEP.swing) this.setState('peckRec'); break;
+      case 'peckRec': faceK = 1;
+        if (this.t >= SWEEP.rec) { if (gap < 2 && Math.random() < 0.3 * this.aggr) this.strike(true); else { this.setState('circle'); this.think = rand(0.5, 1.3) / this.aggr; this.cdir = Math.random() < 0.5 ? 1 : -1; } } break;
+      case 'lungeWind': faceK = this.t < this.pw * 0.75 ? 3.4 : 0.4; velK = 8; want.copy(fwd).multiplyScalar(gap > 1.4 && this.t < this.pw * 0.7 ? 1.6 : 0); // the last quarter he no longer follows: step aside then
+        if (this.t >= this.pw) { this.setState('lunge'); SFX.sweep(); } break;
+      case 'lunge': faceK = 0; velK = 12;
+        if (!this.struck && this.t >= SLAM.fall) { this.slam(); if (this.state === 'lunge') this.setState('lungeRec'); } break;
+      case 'lungeRec': faceK = this.t > SLAM.rec * 0.6 ? 1 : 0; velK = 5;
+        if (this.t > SLAM.rec) { this.struck = false; this.setState('circle'); this.think = rand(0.4, 1.1); } break;
+      case 'rushWind': faceK = 4.5; velK = 8; want.copy(dirP).multiplyScalar(-0.5);
+        if (Math.random() < dt * 12) dust(this.pos, 1, 0.6, 0.6);
+        if (this.t >= RUSH.wind) { this.setState('rush'); this.lungeDir.copy(fwd); } break;
+      case 'rush': faceK = 0.7; velK = 9; want.copy(fwd).multiplyScalar(RUSH.speed);
+        if (Math.random() < dt * 40) dust(this.pos, 1, 0.6, 1.3);
+        if (!this.hitDone && gap < 0.95 && err < 1.1) { this.hitDone = true; this.jigV += 12; if (hitPlayer(this, Math.round(20 * this.dmgMul * rand(0.9, 1.1)), true) && this.state === 'rush') { this.setState('lungeRec'); this.t = 0.4; } }
+        if (this.state === 'rush' && (this.t > RUSH.dur || this.pos.length() > ARENA_R - 0.6)) { if (this.pos.length() > ARENA_R - 0.6) { shake = Math.max(shake, 0.4); SFX.thud(); squash(this, 0.14); this.jigV += 10; } this.setState('lungeRec'); } break;
+      case 'stagger': faceK = 0.6; velK = 4;
+        if (this.t >= this.stagDur) { if (gap < 1.7 && Math.random() < 0.5 * this.aggr) this.strike(false); else { this.setState('circle'); this.think = rand(0.2, 0.7); } } break;
+      case 'dead': faceK = 0; velK = 3; this.deadT += dt;
+        if (!this.fell && this.deadT >= FALL_T) { this.fell = true; SFX.slam(); dust(this.pos, 46, 1.7, 2.4); shake = Math.max(shake, 0.7); this.jigV += 14; addPool(this.pos.x, this.pos.z, 1.5 * this.s); } break;
+    }
+    const y0 = this.yaw; this.move(dt, want, face, faceK, velK);
+    if (faceK > 0) { const most = (this.state === 'rushWind' ? 2.6 : 1.9) * dt; this.yaw = y0 + clamp(angWrap(this.yaw - y0), -most, most); } // a body like that takes its time to come round
+    this.animate(dt, dist, yawP);
+  }
+  animate(dt, dist, yawP) {
+    const R = this.rig, st = this.state, t = this.t, O = OGRE_POSE, speed = Math.hypot(this.vel.x, this.vel.z) / this.s;
+    let A = O.idle, B = O.idle, u = 0, k = 9;
+    switch (st) {
+      case 'peckWind': B = O.sweepW; u = ease(Math.min(1, t / (this.pw * 0.8))); k = 12; break;
+      case 'peck': A = O.sweepW; B = O.sweepS; u = ease(Math.min(1, t / SWEEP.swing)); k = 40; break;
+      case 'peckRec': A = O.sweepS; u = ease(clamp((t - 0.2) / (SWEEP.rec - 0.2), 0, 1)); k = 10; break;
+      case 'lungeWind': B = O.slamW; u = ease(Math.min(1, t / (this.pw * 0.75))); k = 12; break;
+      case 'lunge': A = O.slamW; B = O.slamS; u = Math.min(1, t / SLAM.fall) ** 2; k = 60; break;
+      case 'lungeRec': A = this.struck ? O.slamS : O.rush; u = ease(clamp((t - 0.7) / (SLAM.rec - 0.7), 0, 1)); k = this.struck ? 30 : 8; break;
+      case 'rushWind': B = O.rushW; u = Math.min(1, t / 0.4); k = 10; break;
+      case 'rush': A = B = O.rush; k = 12; break;
+      case 'stagger': A = O.hurt; u = ease(clamp(t / this.stagDur * 1.6 - 0.6, 0, 1)); k = 16; break;
+      case 'taunt': B = O.taunt; u = clamp(Math.min(t * 3, (1.6 - t) * 4), 0, 1); k = 8; break;
+      case 'dead': A = B = O.dead; k = 6; break;
+    }
+    // easing first brings the swinging parts (legs, breath, step) in on top of the pose
+    const mix = (a, b) => a + (b - a) * u, m3 = (n, i) => mix(A[n][i], B[n][i]), alive = st !== 'dead';
+    let by = mix(A.by, B.by), bx = m3('b', 0), bz = 0, lh = 0, rh = 0, lk = 0.06, rk = 0.06, swing = 0, cz = 0;
+    if (speed > 0.15 && alive && st !== 'stagger') {
+      const amp = clamp(speed / 2.4, 0, 1.25); this.gait += dt * (2.2 + speed * 1.75); const s = Math.sin(this.gait), c = Math.cos(this.gait);
+      lh = s * 0.55 * amp; rh = -s * 0.55 * amp; lk += Math.max(0, c) * 0.9 * amp; rk += Math.max(0, -c) * 0.9 * amp; // a waddle: the weight goes over each foot in turn
+      by += Math.abs(c) * 0.05 * amp - 0.03 * amp; bz = c * 0.085 * amp; cz = -c * 0.05 * amp; swing = s * 0.3 * amp;
+      const sg = Math.sign(s); if (sg !== this.lastSg) { this.lastSg = sg; this.jigV += 2.2 * amp; if (dist < 26) SFX.stomp(clamp(1.2 - dist / 24, 0.2, 1) * (speed > 3 ? 1.3 : 0.8)); dust(this.pos, speed > 3 ? 4 : 2, 0.4); shake = Math.max(shake, clamp(0.13 - dist * 0.012, 0, 0.1) * amp); this.track(); }
+    } else if (st === 'lungeWind' || st === 'lunge' || st === 'peck' || st === 'peckWind' || (st === 'lungeRec' && this.struck)) { lh = -0.2; rh = 0.16; lk = 0.3; rk = 0.25; by -= 0.03; } // feet planted, one ahead
+    else if (st === 'rushWind') { rh = Math.sin(t * 13) * 0.3; rk = 0.4; }                                                        // paws the ground
+    else if (!alive) { lh = 0.25; rh = 0.1; lk = 0.25; rk = 0.35; }
+    const br = Math.sin(time * 1.7 + this.seed), look = alive ? clamp(angWrap(yawP - this.yaw), -0.8, 0.8) : 0;
+    const to = (o, a, x, y, z) => { o.rotation.x = damp(o.rotation.x, x, k, dt); o.rotation.y = damp(o.rotation.y, y, k, dt); o.rotation.z = damp(o.rotation.z, z, k, dt); };
+    R.body.position.y = damp(R.body.position.y, 0.95 + by, k, dt);
+    to(R.body, 0, bx, m3('b', 1), bz); to(R.chest, 0, m3('c', 0) + br * 0.018, m3('c', 1) - swing * 0.3, cz); to(R.head, 0, m3('h', 0) - bx * 0.5 - br * 0.01, m3('h', 1) + look * (st === 'peck' || st === 'peckWind' ? 0 : 0.7), -bz * 0.6);
+    R.jaw.rotation.x = damp(R.jaw.rotation.x, mix(A.j, B.j) + (st === 'taunt' ? Math.sin(time * 23) * 0.05 : 0), 14, dt);
+    const beat = st === 'taunt' ? Math.sin(time * 15) * 0.28 * u : 0;
+    to(R.rSh, 0, m3('rs', 0) - swing * 0.5, m3('rs', 1), m3('rs', 2) - br * 0.015); R.rEl.rotation.x = damp(R.rEl.rotation.x, mix(A.re, B.re), k, dt); to(R.rHa, 0, m3('rw', 0), 0, 0);
+    to(R.lSh, 0, m3('ls', 0) + swing + beat, m3('ls', 1), m3('ls', 2) + br * 0.015); R.lEl.rotation.x = damp(R.lEl.rotation.x, mix(A.le, B.le) - Math.abs(beat), k, dt);
+    // the legs answer the lean of the hips, so the feet stay under him and flat
+    to(R.lHip, 0, lh - lk * 0.5 - bx, 0, -bz + 0.03); to(R.rHip, 0, rh - rk * 0.5 - bx, 0, -bz - 0.03); R.lKn.rotation.x = damp(R.lKn.rotation.x, lk, k, dt); R.rKn.rotation.x = damp(R.rKn.rotation.x, rk, k, dt);
+    R.lAn.rotation.x = -(R.lHip.rotation.x + R.lKn.rotation.x + R.body.rotation.x) * 0.9; R.rAn.rotation.x = -(R.rHip.rotation.x + R.rKn.rotation.x + R.body.rotation.x) * 0.9;
+    // his belly follows late and wobbles: steps, blows and his own strikes push it
+    for (let left = Math.min(dt, 0.05); left > 0; left -= 0.01) { const h = Math.min(left, 0.01); this.jigV += (-this.jig * 210 - this.jigV * 7.5) * h; this.jig += this.jigV * h; }
+    const j = clamp(this.jig, -0.5, 0.5); R.belly.rotation.x = j * 0.22; R.belly.position.y = 0.23 - j * 0.05; R.belly.scale.set(1 + j * 0.05 + br * 0.008, 1 - j * 0.07, 1 + j * 0.05 + br * 0.012);
+    this.settle(dt);
+  }
 }
 
 // ============================================================ combat glue
@@ -3695,7 +3936,7 @@ function hitPlayer(e, dmg, heavy) {
   trail.samples.length = 0; hero.bladeMat.emissive.setRGB(0, 0, 0);
   // a charge that lands clean knocks him flat on his back (Gothic's knock-down): he lies there until he gets up
   // (Space, attack or W after a moment, or on his own), untouchable while he is down and for a moment after
-  if (e.state === 'lunge' && !guardBroken) {
+  if ((e.state === 'lunge' || e.state === 'rush') && !guardBroken) {
     P.state = 'down'; P.t = 0; P.iframes = 0.5; P.vel.copy(dir).multiplyScalar(6.5); SFX.knockdown(); dust(P.pos, 10, 0.6, 1.2);
     return true;
   }
@@ -4087,14 +4328,16 @@ function startRound(n) {
   beasts.length = 0; lockTarget = null; // a restart clears living birds away: don't stay locked on to one that is gone
   // Rounds alternate: odd rounds bring a pack of plain Thornbeaks, one more each time (1, 2, 3, 4 at most), slowly
   // getting tougher; even rounds bring a single harder bird, alone: an Ashen Thornbeak in round two, a Bloodcrest from
-  // round four, each stronger than the pack before it.
+  // round four, each stronger than the pack before it; and in rounds four, eight and so on the club ogre.
   const k = Math.floor(n / 2), lone = n % 2 === 0;
+  const ogre = lone && k % 2 === 0; // every second lone fight (rounds 4, 8, ...) is the ogre's
   const count = lone ? 1 : Math.min(4, k + 1), kind = lone ? Math.min(PALETTES.length - 1, k) : 0;
   const level = lone ? n + 1 : 1 + Math.floor(k * 0.75);
-  for (let i = 0; i < count; i++) beasts.push(new Beast(level, (i - (count - 1) / 2) * 0.6, 1.2 + i * 2.4, kind));
+  if (ogre) beasts.push(new Ogre(n / 4, 0, 1.2));
+  else for (let i = 0; i < count; i++) beasts.push(new Beast(level, (i - (count - 1) / 2) * 0.6, 1.2 + i * 2.4, kind));
   $('round').textContent = 'ROUND ' + toRoman(n);
   const nm = PALETTES[kind].name.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
-  showMsg('ROUND ' + toRoman(n), count > 1 ? `${count} Thornbeaks enter the stockade` : lone ? `the ${nm} enters the stockade, alone` : 'a Thornbeak enters the stockade');
+  showMsg('ROUND ' + toRoman(n), ogre ? 'a club ogre stomps into the stockade' : count > 1 ? `${count} Thornbeaks enter the stockade` : lone ? `the ${nm} enters the stockade, alone` : 'a Thornbeak enters the stockade');
   SFX.gong();
 }
 function onBeastDeath() {
@@ -4114,7 +4357,7 @@ const FALLEN_TIPS = ['Watch the eyes: they flare before every strike.', 'Parry t
 let fallenN = 0;
 function onPlayerDeath() {
   game.state = 'dead'; game.deadT = 0; // (the thud comes when he hits the ground: fallBack)
-  const prevBest = bestRound, newBest = game.round > prevBest;
+  const prevBest = bestRound, newBest = game.round > prevBest && firstRound === 1;
   if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
   setTimeout(() => {
     if (xrActive) { vr.openMenu('fallen'); return; }
@@ -4136,7 +4379,8 @@ function resetHero() {
   Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
   if (xrActive) vr.reset();
 }
-function resetGame() { resetHero(); startRound(1); }
+const firstRound = Math.max(1, Math.floor(+new URLSearchParams(location.search).get('round')) || 1); // ?round=4 starts there, to try a later foe
+function resetGame() { resetHero(); startRound(firstRound); }
 // back to the title screen from a paused or lost fight
 function quitToTitle() {
   if (paused) { paused = false; $('pause').classList.add('hidden'); Music.duck(false); last = performance.now(); }
@@ -4773,7 +5017,7 @@ const H = (id, sel) => { const k = sel ? id + ' ' + sel : id; let e = hudEl.get(
 const putText = (el, s) => { if (el.__text !== s) { el.__text = s; el.textContent = s; } };
 const putStyle = (el, k, v) => { const c = el.__css || (el.__css = {}); if (c[k] !== v) { c[k] = v; el.style[k] = v; } };
 const setBar = (el, v) => putStyle(el, 'clipPath', `inset(0 ${(100 - clamp(v, 0, 1) * 100).toFixed(1)}% 0 0)`);
-const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge']); let threatEls = null;
+const THREAT_STATES = new Set(['peckWind', 'peck', 'lungeWind', 'lunge', 'rushWind', 'rush']); let threatEls = null;
 // an action refused for want of stamina: the stamina bar flashes red and shakes, once per press
 let windedT = 0;
 function winded() { if (windedT < 0.2) { SFX.winded(); gamepad.buzz = 1; } windedT = 0.45; } // the breath at most once per flash
@@ -5961,8 +6205,8 @@ const vr = unseeded(() => {
       if (!hit) { state.insideBeast.delete(e); continue; }
 
       // Active physical parry when holding sword in path of peck/lunge
-      if ((e.state === 'peck' || e.state === 'lunge') && !e.hitDone && state.swordSpeed < 4.5 && (state.hitCd.get(e) || 0) <= 0) {
-        const heavy = e.state === 'lunge', cost = heavy ? 38 : 16;
+      if ((e.state === 'peck' || e.state === 'lunge' || e.state === 'rush') && !e.hitDone && state.swordSpeed < 4.5 && (state.hitCd.get(e) || 0) <= 0) {
+        const heavy = e.state !== 'peck', cost = heavy ? 38 : 16;
         const dir = vE.set(P.pos.x - e.pos.x, 0, P.pos.z - e.pos.z).normalize();
         if (P.st >= cost) {
           P.st -= cost; P.stDelay = 0.8; SFX.block(); sparks(hit, 18); impact(hit, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]);
@@ -6212,7 +6456,7 @@ const vr = unseeded(() => {
 
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
+window.__game = { Beast, Ogre, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
   P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE, vr,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
@@ -6235,20 +6479,24 @@ async function preload() {
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
     await fn();
   };
-  let warm;
+  let warm, warmOgre;
   await step('Raising the town', 15, () => { buildTown(); Math.random = realRandom; }); // the world is built: back to real randomness
   await step('Waking the Thornbeak', 25, async () => {
     // the models and textures are most of the wait on a phone: each one that arrives moves the bar (25 to 60 %)
-    THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 14));
+    THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 18));
+    const ogreLoad = loadOgre(); ogreLoad.catch(() => {}); // reported below
     try {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
       scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, tex)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
     } catch (e) { console.warn('hero.glb failed to load, using primitive hero', e); }
     try { beastTemplate = await loadBeast(); for (const t of beastTemplate.maps) if (t) renderer.initTexture(t); } // no hitch when the next kind walks in
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
+    try { ogreTemplate = await ogreLoad; for (const t of Object.values(ogreTemplate.N)) renderer.initTexture(t); }
+    catch (e) { console.warn('ogre.glb failed to load, using primitive model', e); }
   });
   await step('Opening the cage', 62, () => {
     warm = new Beast(1, 0, 0); warm.pos.set(0, 0, 0); warm.rig.root.position.set(0, 0, 0);
+    warmOgre = new Ogre(); warmOgre.pos.set(2, 0, 0); warmOgre.rig.root.position.set(2, 0, 0);
     setSwordInHand(true);
     popText(new V3(0, -50, 0), '', '');
   });
@@ -6265,7 +6513,7 @@ async function preload() {
   await step('Calling the musicians', 96, () => {
     try { initAudio(); } catch (e) { console.warn(e); }
   });
-  warm.dispose(); trail.samples.length = 0; setSwordInHand(false);
+  warm.dispose(); warmOgre.dispose(); trail.samples.length = 0; setSwordInHand(false);
   THREE.DefaultLoadingManager.onProgress = undefined;
   loadTo(100); $('loadStep').textContent = 'Ready';
   $('loading').classList.add('hidden');
