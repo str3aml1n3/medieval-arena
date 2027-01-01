@@ -76,6 +76,9 @@
   .newbest { font-weight:700; color:#ffe6ae; }
   .acts { display:flex; flex-direction:column; gap:10px; width:min(320px, 100%); margin-top:32px; }
   .pair { display:contents; }
+  .pick { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; max-width:420px; margin-top:18px; } .pick .btn { min-height:48px; padding:8px 4px; text-align:center; font-size:15px; letter-spacing:.02em; }
+  .pick .btn[aria-pressed=true] { color:#1d1108; text-shadow:0 1px 0 rgba(255,236,190,.55); } .pick .btn[aria-pressed=true]::before { background-image:var(--tex-grain), linear-gradient(#f0cf8a, #cf9f54 45%, #8f6428); border-color:#f7dfa8; border-bottom-color:#5c3d16; }
+  .pick .btn.busy { animation:pickwait .8s ease-in-out infinite alternate; } @keyframes pickwait { to { opacity:.5; } }
   /* worn metal: hammered gold for the main choice, dark iron with a gold edge for the rest. The plate is a layer of its
      own, because its wear mask (chips and pits, from uiSkins() in game.js) would also cut holes in the focus ring. */
   .btn { box-sizing:border-box; position:relative; isolation:isolate; min-height:48px; padding:10px 20px; text-align:left; font-size:17px; font-weight:700; letter-spacing:.04em; line-height:1.2; cursor:pointer; border:0; border-radius:2px; touch-action:manipulation;
@@ -140,12 +143,29 @@
   .keys span { padding:10px 0; border-bottom:1px solid rgba(241,232,214,.09); }
   .keys span:nth-child(odd) { color:var(--gold); font-weight:700; padding-right:24px; }
   .credits { margin:20px 0 0; font-size:14px; color:rgba(241,232,214,.65); }
+  /* co-op: the room, and the companions' bars in a fight */
+  .partySay { margin:16px 0 0; color:#ffe6ae; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; } .partySay:empty { display:none; }
+  .hint { margin:14px 0 0; font-size:15px; color:rgba(241,232,214,.75); max-width:40ch; } .hint:empty { display:none; }
+  #party .acts { margin-top:18px; } #party .foot { margin-top:10px; }
+  #partyDoor.hidden, #partyRoom.hidden, #partyWait.hidden { display:none; }
+  .field { display:block; width:min(320px, 100%); margin-top:22px; } .field > span:first-child { display:block; margin-bottom:6px; font-size:15px; color:rgba(241,232,214,.82); }
+  .field input { box-sizing:border-box; width:100%; height:48px; padding:0 14px; font:18px var(--ui); color:var(--ink); background:#271a13; border:1px solid rgba(226,189,114,.4); border-radius:3px; user-select:text; -webkit-user-select:text; }
+  .field input::placeholder { color:rgba(241,232,214,.4); }
+  #partyBack.hidden, #partyStart.hidden, #restartBtn.hidden { display:none; }
+  .join { display:flex; gap:10px; } .join input { flex:1; min-width:0; letter-spacing:.24em; text-transform:uppercase; } .join .btn { flex:none; }
+  .code { margin:22px 0 0; font-size:18px; color:rgba(241,232,214,.82); } .code b { margin-left:8px; font:700 40px/1 'Cinzel',Georgia,serif; letter-spacing:.14em; color:#f3dcab; user-select:text; -webkit-user-select:text; }
+  #partyList { list-style:none; margin:14px 0 0; padding:0; font-size:18px; line-height:1.6; }
+  .btn:disabled { opacity:.55; cursor:default; }
+  #partyBars { position:absolute; left:calc(env(safe-area-inset-left) + 20px); top:calc(env(safe-area-inset-top) + 18px); width:150px; font-family:var(--ui); font-size:15px; text-shadow:0 1px 2px #000; }
+  #partyBars div { margin-bottom:8px; } #partyBars span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #partyBars i { display:block; height:5px; margin-top:3px; background:rgba(0,0,0,.65); border:1px solid rgba(217,180,106,.45); } #partyBars b { display:block; height:100%; background:#c0362a; }
+  #news { position:absolute; left:50%; bottom:22%; transform:translateX(-50%); font-family:var(--ui); font-size:17px; color:#f3dcab; text-shadow:0 1px 3px #000; opacity:0; transition:opacity .4s; }
   /* a phone held upright */
   @media (orientation:portrait) and (max-width:700px) {
     .shade { background:linear-gradient(180deg, rgba(13,8,6,.88) 0%, rgba(13,8,6,.72) 26%, rgba(13,8,6,0) 42%, rgba(13,8,6,0) 48%, rgba(13,8,6,.86) 72%, rgba(13,8,6,.95) 100%); }
     .col { width:100%; justify-content:flex-start; padding:calc(env(safe-area-inset-top) + 40px) 24px calc(env(safe-area-inset-bottom) + 44px); }
     .crest { width:52px; height:52px; margin-bottom:12px; }
-    .acts, .load { width:100%; margin-top:auto; } .screen h1 { font-size:clamp(38px, 12vw, 52px); }
+    .acts, .load { width:100%; margin-top:auto; } .field { width:100%; } .screen h1 { font-size:clamp(38px, 12vw, 52px); }
     .head { margin-bottom:32px; }
     .btn { min-height:52px; text-align:center; } .btn.main { min-height:60px; }
     .pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -231,6 +251,7 @@
     #combo .n { font-size:30px; }
     #php { width:200px; } #pst { width:150px; } #ebox { width:260px; }
   }
+  body.portrait #partyBars { top:64px; left:14px; width:110px; font-size:14px; }
   @media (max-width:700px) { #php { width:180px; } #ebox { width:200px; } #help { display:none; } }
   /* ---- worn UI: textures come from uiSkins() in game.js */
   #msg, #combo .n, #round {
@@ -268,6 +289,8 @@
   <div id="lockmark"></div>
   <div class="threat"></div><div class="threat"></div><div class="threat"></div>
   <div id="round"></div>
+  <div id="partyBars"></div>
+  <div id="news"></div>
   <div id="combo"><div class="n"></div><div class="t"></div></div>
   <div id="msg"></div>
   <div id="sub"></div>
@@ -332,8 +355,11 @@
     <div class="head"><img class="crest" src="icon-512.png" alt=""><h1>Medieval Arena</h1>
     <p class="lead">One blade, one beast, no retreat.</p>
     <p id="titleBest" class="best"></p></div>
+    <div class="pick" role="group" aria-label="Your fighter"><button class="btn" data-char="swordsman" aria-pressed="true">Swordsman</button><button class="btn" data-char="archer" aria-pressed="false">Archer</button><button class="btn" data-char="wizard" aria-pressed="false">Wizard</button></div>
+    <p class="best" id="pickSay" role="status"></p>
     <div class="acts">
       <button class="btn main" id="startBtn">Enter the arena</button>
+      <button class="btn" id="partyBtn">Play together</button>
       <button class="btn hidden" id="vrBtn">Enter VR</button>
       <div class="pair"><button class="btn" data-sheet="controls">Controls</button><button class="btn" data-sheet="game">Settings</button></div>
     </div>
@@ -341,6 +367,24 @@
     <p class="quick k-desk k-gothic"><span><b>Hold left mouse</b> focus</span><span><b>+ W</b> strike</span><span><b>+ S</b> guard</span></p>
     <p class="quick k-pad"><span><b>X</b> strike</span><span><b>LB</b> parry</span><span><b>A</b> step back</span></p>
     <p class="quick k-portrait"><span><b>Tap</b> strike</span><span><b>Hold</b> guard</span><span><b>Swipe down</b> step back</span></p>
+  </div>
+  <div class="col hidden" id="party">
+    <div class="head"><h2>Play together</h2>
+    <p class="lead">Up to four fighters against the beasts.</p></div>
+    <p class="partySay" id="partySay" role="status"></p>
+    <div id="partyDoor">
+      <label class="field"><span>Your name</span><input type="text" id="partyName" maxlength="14" autocomplete="nickname" spellcheck="false" placeholder="Fighter" data-enter="partyHost"></label>
+      <div class="acts"><button class="btn main" id="partyHost">Open a room</button></div>
+      <label class="field"><span>Or enter a friend's code</span><span class="join"><input type="text" id="partyCode" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" data-enter="partyJoin"><button class="btn" id="partyJoin">Join</button></span></label>
+    </div>
+    <div id="partyWait" class="hidden"></div>
+    <div id="partyRoom" class="hidden">
+      <p class="code"><span>Room</span> <b id="partyRoomCode"></b></p>
+      <ul id="partyList"></ul>
+      <p class="hint" id="partyHint"></p>
+      <div class="acts"><button class="btn main" id="partyStart">Enter the arena</button><button class="btn" id="partyLink">Share invite link</button><button class="btn" id="partyLeave">Leave the room</button></div>
+    </div>
+    <div class="acts foot"><button class="btn" id="partyBack">Back</button></div>
   </div>
   <div class="col hidden" id="fallen">
     <div class="head"><h2>You have fallen</h2>
@@ -356,7 +400,7 @@
 <div id="pause" class="screen hidden">
   <div class="shade"></div>
   <div class="col">
-    <div class="head"><h2>Paused</h2><p class="lead" id="pauseRound"></p></div>
+    <div class="head"><h2>Paused</h2><p class="lead" id="pauseRound"></p><p class="hint" id="pauseRoom"></p></div>
     <div class="acts">
       <button class="btn main" id="resumeBtn">Resume</button>
       <button class="btn hidden" id="pauseVrBtn">Enter VR</button>

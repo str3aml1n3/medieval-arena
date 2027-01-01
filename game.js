@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILD } from './version.js';
+import { createNet } from './net.js';
+import { createCast } from './characters.js';
+const net = createNet(); // co-op (net.js); it gets hold of the game at the end of this file
 
 // The world is the same on every visit: while it's being built (the ground, the clutter, the town, its houses' types,
 // roofs, plaster and sizes, the mountains), Math.random is a seeded generator. Combat randomness is restored once the
@@ -1780,6 +1783,7 @@ function addDecal(x, z, s) {
   m.visible = true;
 }
 function addPool(x, z, s) {
+  net.note('addPool', addPool, [x, z, s]);
   const m = pools[poolIdx]; poolIdx = (poolIdx + 1) % pools.length;
   const at = m.geometry.attributes.position, f = m.userData.flat, a = rand(0, 6.28), c = Math.cos(a), n = Math.sin(a);
   const w = s * 1.6, h = w * rand(0.7, 1);
@@ -1815,6 +1819,7 @@ function impact(p, dir, power = 1, col = [1.0, 0.72, 0.32]) {
   }
 }
 function dust(p, n, spread = 0.5, strength = 1) {
+  if (n > 2) net.note('dust', dust, [p, n, spread, strength]);
   for (let i = 0; i < n; i++) {
     tmpV2.set(p.x + rand(-spread, spread), 0.1, p.z + rand(-spread, spread));
     fxDust.emit(tmpV2, tmpV.set(rand(-1, 1) * strength, rand(0.2, 0.9) * strength, rand(-1, 1) * strength), [0.62, 0.48, 0.31], rand(0.25, 0.5), rand(0.5, 1.0), 0.15, 2.0, 0.9, 0.34 * (1 - 0.7 * groundWet.value)); // little dust off wet ground
@@ -2696,9 +2701,23 @@ const SWINGS = {
   heavy: { w: 'heavyW', seq: ['heavyS'], arc: 0.7, dmg: 1.75, lunge: 2.6, slow: 1.3 },
 };
 const COMBO = ['chop', 'rl', 'lr', 'spin', 'wave', 'heavy'];
+const combo = () => hero.combo || COMBO; // the chain of whoever you play
 const easeIn = t => t * t, easeOut = t => 1 - (1 - t) * (1 - t);
 
 const hero = buildHero();
+// The playable characters. `build` makes a new, independent rig ({ root, j, sword, sheath, ... } like buildHero's): one for
+// the player himself and one for every companion who plays that character. P.char says who the player is.
+let heroTemplate = null;
+let shieldTemplate = null;
+const CHARACTERS = {
+  swordsman: { name: 'Swordsman', about: 'Sword, shield and the most health', hp: 100, ready: true, build: () => withShield(heroTemplate ? buildHeroGLB(heroTemplate.scene, heroTemplate.tex) : buildHero()) },
+}; // the archer and the wizard join them below (characters.js)
+// every swordsman has a shield of his own, on his back until he draws
+function withShield(rig) {
+  if (!shieldTemplate) return rig;
+  const o = rig.shield = shieldTemplate.clone(true); o.userData.grip = shieldTemplate.userData.grip; rig.netParts = [o];
+  rig.j.spine.add(o); o.position.copy(SHIELD.back.at); o.quaternion.copy(SHIELD.back.turn); return rig;
+}
 // ---- surface detail for the hero's leather and hair, and the stand-in Thornbeak, which has no texture coordinates: projected
 // from three sides (triplanar, in the part's own space) and blended by the surface's facing. It tints the colour (a
 // grey texture: 0.5 = no change) and bumps the normal from the texture's slope, so grain and strands catch the light.
@@ -3030,16 +3049,18 @@ function bendBody(model, f, colorMap) {
 // the colour map, the hem by being tied to the hips below the belt), one spring says how far the cloth trails, and the
 // vertex shader moves it. The scabbard swings on the same spring.
 const cloth = { off: { value: new V3() }, flut: { value: 0 }, t: { value: 0 }, vel: new V3(), last: new V3(), yaw: 0 };
-function clothMotion(mat) {
+function clothMotion(mat, C = cloth) { // (the archer's and the wizard's own: what hangs is marked in the model)
   mat.userData.moreKey = 'cloth';
   mat.userData.moreCompile = sh => {
-    Object.assign(sh.uniforms, { uCloth: cloth.off, uFlut: cloth.flut, uClothT: cloth.t });
+    Object.assign(sh.uniforms, { uCloth: C.off, uFlut: C.flut, uClothT: C.t });
     sh.vertexShader = 'attribute float aCloth; uniform vec3 uCloth; uniform float uFlut, uClothT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       transformed += aCloth * uCloth * (0.8 + 0.2 * sin(position.x * 14.0 + position.z * 9.0));
       transformed += objectNormal * aCloth * uFlut * sin(uClothT * 11.0 + position.y * 26.0 + position.x * 17.0);`);
   };
 }
 function clothWeights(g, map) {
+  const own = g.attributes._swing; // the archer's and the wizard's build script marks what hangs loose
+  if (own) { const w = new Float32Array(own.count); for (let i = 0; i < w.length; i++) w[i] = own.getX(i); g.deleteAttribute('_swing'); g.setAttribute('aCloth', new THREE.BufferAttribute(w, 1)); return; }
   const p = g.attributes.position, uv = g.attributes.uv, J = g.attributes.skinIndex, W = g.attributes.skinWeight; if (!map?.image || !uv) return;
   const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(map.image, 0, 0, S, S);
   const D = x.getImageData(0, 0, S, S).data, sums = new Map(), w = new Float32Array(p.count);
@@ -3065,7 +3086,7 @@ function updateCloth(dt) {
   const o = C.off.value; C.vel.addScaledVector(clothV.sub(o), 190 * dt).multiplyScalar(Math.exp(-9 * dt)); o.addScaledVector(C.vel, dt);
   if (o.length() > 0.1) o.setLength(0.1);
   C.t.value += dt; C.flut.value = 0.003 + 0.0014 * Math.min(6, Math.hypot(P.vel.x, P.vel.z)) + 0.003 * Weather.rain;
-  const sh = hero.sheath; if (sh) { const b = sh.userData.base ||= sh.rotation.clone(); sh.rotation.x = b.x + o.z * 3.2; sh.rotation.z = b.z - o.x * 2.6; }
+  const sh = hero.sheath; if (sh && !hero.ranged) { const b = sh.userData.base ||= sh.rotation.clone(); sh.rotation.x = b.x + o.z * 3.2; sh.rotation.z = b.z - o.x * 2.6; }
 }
 // The blade's steel. What makes steel read as steel is what it mirrors: polished along its length, so a light on it is drawn
 // out across the blade (anisotropy), flat bevels that flash one after the other, and the marks of use: fine lines of the
@@ -3132,8 +3153,9 @@ scene.add(hero.root);
 hero.root.userData.occluder = true; // throws light shafts
 const HJMAP = { spine: 'spine', neck: 'neck', lSh: 'lSh', lEl: 'lEl', rSh: 'rSh', rEl: 'rEl', rHa: 'rHa', lHip: 'lHip', lKn: 'lKn', rHip: 'rHip', rKn: 'rKn', hipR: 'hips' };
 // at ease he is never quite still: he glances about and shifts his weight, slowly and never in step with himself
+const posed = name => hero.poses?.[name] || POSE[name]; // a character's own pose, or else the swordsman's
 function atEase(t) {
-  const p = blend(POSE.atEase, POSE.atEase, 0), sway = Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.31 + 1) * 0.4, glance = Math.sin(t * 0.37) * Math.sin(t * 0.23 + 2);
+  const p = blend(posed('atEase'), posed('atEase'), 0), sway = Math.sin(t * 0.55) * 0.6 + Math.sin(t * 0.31 + 1) * 0.4, glance = Math.sin(t * 0.37) * Math.sin(t * 0.23 + 2);
   p.neck[1] += glance * 0.32; p.neck[0] += Math.sin(t * 0.41 + 1) * 0.04; p.spine[1] += glance * 0.03;
   p.hipR[2] += sway * 0.018; p.lHip[2] -= sway * 0.018; p.rHip[2] -= sway * 0.018; p.spine[2] -= sway * 0.024;
   p.rSh[0] += Math.sin(t * 0.7) * 0.03; p.rEl[0] += Math.sin(t * 0.7 + 0.6) * 0.05;
@@ -3146,6 +3168,7 @@ function applyHero(p, k, dt) {
     o.rotation.x = damp(o.rotation.x, v[0], k, dt); o.rotation.y = damp(o.rotation.y, v[1], k, dt); o.rotation.z = damp(o.rotation.z, v[2], k, dt);
   }
   hero.j.hips.position.y = damp(hero.j.hips.position.y, 0.98 + p.hy, k, dt);
+  hero.arms?.(p, k, dt, game.state === 'title' ? 'idle' : P.state);
 }
 // Feet: they point along the shin, but where that would push the toe or the heel into the ground, the ankle gives way.
 const footV = new V3();
@@ -3166,10 +3189,10 @@ function plantFeet(dt) {
 // (easeSword), so that drawing and sheathing show no jump.
 const swordMove = { t: 1, pos: new V3(), rot: new THREE.Quaternion(), home: new V3() }, swordM = new THREE.Matrix4(), swordS = new V3(), noTurn = new THREE.Quaternion();
 function setSwordInHand(inHand, ease = false) {
-  const parent = inHand ? hero.j.rHa : hero.sheath, w = swordMove;
+  const hand = hero.hand || hero.j.rHa, parent = inHand ? hand : hero.sheath, w = swordMove; // (the wizard's staff never leaves his hand)
   if (ease) { hero.root.updateMatrixWorld(true); swordM.copy(parent.matrixWorld).invert().multiply(hero.sword.matrixWorld).decompose(w.pos, w.rot, swordS); }
   parent.add(hero.sword);
-  w.home.set(0, 0, 0); if (inHand && hero.grip) w.home.copy(hero.grip);
+  w.home.set(0, 0, 0); if (parent === hand && hero.grip) w.home.copy(hero.grip);
   w.t = ease ? 0 : 1; easeSword(0);
 }
 function easeSword(dt) {
@@ -3243,6 +3266,7 @@ function holdShield(h, k, dt) {
 }
 
 const P = {
+  char: 'swordsman',
   pos: new V3(0, 0, 7), yaw: Math.PI, vel: new V3(), hp: 100, maxHp: 100, st: 100, maxSt: 100,
   drawn: false, state: 'idle', t: 0, step: 0, swing: null, swingType: '', times: null, queued: false, failed: false,
   hitSet: new Set(), iframes: 0, stunDur: 0, gait: 0, lastSg: 1, stDelay: 0, swapDone: false, swungSound: false, dodgeDir: new V3(),
@@ -3532,7 +3556,7 @@ class Beast {
   decide(dist) {
     let pressing = 0, charging = false;
     for (const e of beasts) if (e !== this && !e.dead && PRESSING.has(e.state)) { pressing++; charging ||= e.state === 'lungeWind' || e.state === 'lunge'; }
-    if (pressing >= PACK_ATTACKERS) { this.think = this.t + rand(0.25, 0.7); return; } // not its turn: circle on
+    if (pressing >= PACK_ATTACKERS + net.extra) { this.think = this.t + rand(0.25, 0.7); return; } // not its turn: circle on
     const r = Math.random();
     if (dist > 4.2 && !charging && r < 0.42 * this.aggr) { this.setState('lungeWind'); SFX.screech(this.pitch, this.pan()); }
     else this.setState('approach');
@@ -3735,6 +3759,13 @@ class Beast {
   dispose() { scene.remove(this.rig.root); this.rig.skin?.skeleton.dispose(); }
 }
 
+// The kinds of enemy a round can bring. They are made with spawnEnemy(type, ...numbers or strings), which in co-op also
+// makes them on everybody else's screen.
+const ENEMIES = { thornbeak: Beast };
+function spawnEnemy(type, ...args) { const e = net.spawn(type, args, () => new ENEMIES[type](...args)); beasts.push(e); return e; }
+// For a blow that can catch several people: runs fn once for every living player, with P standing for him.
+const eachPlayer = fn => net.eachPlayer(fn);
+
 // ============================================================ combat glue
 // Lock-on with the sword drawn: off by default on desktop (hold LMB / E, or press Tab, to lock); on by default on touch.
 let hitStop = 0, slowMo = 0, shake = 0, time = 0, realT = 0, lockOn = TOUCH;
@@ -3782,6 +3813,8 @@ function switchTarget(side) {
 }
 
 function hitPlayer(e, dmg, heavy) {
+  if (net.victim) return net.strikeAlly(e, dmg, heavy); // P stands for a companion: his own game takes it from here
+  net.hush();
   if (P.state === 'dead' || P.iframes > 0) return false;
   const angTo = yawTo(P.pos, e.pos);
   const facing = Math.abs(angWrap(angTo - P.yaw)) < 1.25;
@@ -3791,17 +3824,18 @@ function hitPlayer(e, dmg, heavy) {
   const vrGuard = xrActive && facing ? vr.isGuardingToward(e) : false;
   if ((P.state === 'block' || vrGuard) && facing) {
     // the shield takes a blow for much less than the bare blade does
-    const shield = hasShield() && (!xrActive || vrGuard === 'shield'), cost = shield ? (heavy ? 26 : 10) : heavy ? 38 : 16;
-    const sp = (shield ? hero.shield : hero.swordMid).getWorldPosition(new V3()); if (shield) sp.addScaledVector(dir, -0.14);
+    const shield = hasShield() && (!xrActive || vrGuard === 'shield'), cost = shield ? (heavy ? 26 : 10) : (heavy ? 38 : 16) * (hero.guardCost || 1);
+    const clang = h => (shield ? SFX.shield(h) : hero.ward ? SFX.ward(h) : SFX.block());
+    const sp = (shield ? hero.shield : hero.ward || hero.swordMid).getWorldPosition(new V3()); if (shield) sp.addScaledVector(dir, -0.14);
     const guardHand = xrActive && shield ? vr.offHand() : vr.domHand();
     if (P.st >= cost) {
-      P.st -= cost; P.stDelay = 0.8; shield ? SFX.shield(heavy) : SFX.block(); sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
+      P.st -= cost; P.stDelay = 0.8; clang(heavy); if (!hero.ward) sparks(sp, 18); impact(sp, dir, heavy ? 1.3 : 0.7, [0.62, 0.82, 1.0]); squash(P, heavy ? 0.1 : 0.05); squash(e, 0.12); if (!xrActive) { cameraPunch(dir, heavy ? 0.9 : 0.4); shake = Math.max(shake, 0.18); }
       if (heavy) Marks.scuff(P.pos.x + dir.x * 0.4, P.pos.z + dir.z * 0.4, Math.atan2(dir.x, dir.z), 1);
-      P.vel.copy(dir).multiplyScalar((heavy ? 5 : 2) * (shield ? 0.7 : 1)); hitStop = heavy ? 0.12 : 0.08; popText(sp, shield ? 'BLOCKED' : 'PARRY', 'block');
+      P.vel.copy(dir).multiplyScalar((heavy ? 5 : 2) * (shield ? 0.7 : 1)); hitStop = heavy ? 0.12 : 0.08; popText(sp, shield || hero.ward ? 'BLOCKED' : 'PARRY', 'block');
       if (xrActive) vr.haptic(guardHand, heavy ? 0.9 : 0.55, heavy ? 140 : 80);
       e.onBlocked(heavy); return true;
     }
-    P.st = 0; shield ? SFX.shield(true) : SFX.block(); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
+    P.st = 0; clang(true); sparks(sp, 12); dmg = Math.round(dmg * 0.6); heavy = true; popText(sp, 'GUARD BROKEN', 'block');
     if (xrActive) vr.haptic(guardHand, 1, 160);
     guardBroken = true;
   }
@@ -3855,14 +3889,15 @@ function startAttack(step, lf, rt, target, fw) {
   // A forward strike (action + W) or a plain click follows the combo: chop, cross-cuts, turn-around, weave, heavy, so
   // pressing W in rhythm runs the whole chain. A and D always give the cut to that side, at any point in the chain
   // (and still count as a step of it).
-  let type = COMBO[step];
-  if (!fw) { if (lf) type = 'rl'; else if (rt) type = 'lr'; }
-  const sw = SWINGS[type];
+  let type = combo()[step];
+  if (!fw) { if (lf) type = hero.sides?.[0] || 'rl'; else if (rt) type = hero.sides?.[1] || 'lr'; }
+  const sw = hero.swings?.[type] || SWINGS[type];
   Object.assign(P, { state: 'attack', t: 0, step, swing: sw, swingType: type, queued: false, failed: false, swungSound: false });
   P.swingId++; P.queued = null; P.chainGrace = 0; P.atkBuf = null;
   P.hitSet.clear();
   const sp = Math.max(0.72, Math.pow(0.93, step)) * (sw.slow || 1);
   P.times = { w: 0.21 * sp * (sw.wMul || 1), a: 0.11 * sp * (sw.aMul || 1), r: 0.42 * sp };
+  if (sw.times) [P.times.w, P.times.a, P.times.r] = sw.times;
   P.seg = -1;
   P.st = Math.max(0, P.st - (7 + step * 2)); P.stDelay = 0.6;
   if (target) P.yaw = dampAng(P.yaw, yawTo(P.pos, target.pos), 30, 0.05);
@@ -3918,14 +3953,14 @@ function updatePlayer(dt) {
   switch (P.state) {
     case 'idle':
     case 'block': {
-      if (!canAct) { tp = P.drawn ? POSE.stance : POSE.relaxed; break; }
+      if (!canAct) { tp = P.drawn ? posed('stance') : posed('relaxed'); break; }
       if (wantDraw) { startDraw(); if (!P.drawn && (pressed.has('AtkF') || pressed.has('AtkL') || pressed.has('AtkR'))) P.pendingAtk = { l: swL, r: swR, f: swF }; break; }
       const buf = !wantAttack && P.atkBuf && !(wantBlock && P.drawn) ? P.atkBuf : null;
       if (wantAttack || buf) {
         const bl = buf ? buf.l : swL, br = buf ? buf.r : swR, bf = buf ? buf.f : swF;
         if (!P.drawn) { startDraw(); P.pendingAtk = { l: bl, r: br, f: bf }; P.atkBuf = null; break; }
         // a strike right after the last one finished still chains (a forgiving late window)
-        const late = P.chainGrace > 0 && P.lastStep < COMBO.length - 1;
+        const late = P.chainGrace > 0 && P.lastStep < combo().length - 1;
         if (P.st >= 6) { startAttack(late ? P.lastStep + 1 : 0, bl, br, target, bf); if (late) popText(hero.swordTip.getWorldPosition(new V3()), 'GOOD', 'timing'); break; }
         if (wantAttack) winded(); // too tired to swing: say so, rather than eat the input
       }
@@ -3953,17 +3988,18 @@ function updatePlayer(dt) {
       desired.addScaledVector(fwdV, f).addScaledVector(rightV, s * 0.9);
       if (desired.length() > 1) desired.normalize();
       desired.multiplyScalar(speed);
-      if (P.state === 'block') { tp = hasShield() ? POSE.shieldBlock : POSE.block; k = 22; }
-      else tp = P.drawn ? POSE.stance : POSE.relaxed;
+      if (P.state === 'block') { tp = hasShield() ? POSE.shieldBlock : posed('block'); k = 22; }
+      else tp = P.drawn ? posed('stance') : posed('relaxed');
       moving = true;
       break;
     }
     case 'draw': {
       P.t += dt;
-      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); setShieldOnArm(P.drawn, true); (P.drawn ? SFX.draw : SFX.sheath)(); }
+      if (!P.swapDone && P.t > (P.sheathing ? 0.2 : 0.26)) { P.swapDone = true; P.drawn = !P.drawn; setSwordInHand(P.drawn, true); setShieldOnArm(P.drawn, true); if (!hero.ranged) (P.drawn ? SFX.draw : SFX.sheath)(); else SFX.stow(); }
       // drawing, the hand pulls the blade clear; sheathing, it stays on the hilt until the blade is home
       const reach = P.t < (P.sheathing ? 0.42 : 0.28);
-      tp = reach ? POSE.draw : P.sheathing ? POSE.relaxed : P.t < 0.38 ? POSE.drawOut : POSE.stance; k = reach ? 20 : 16;
+      if (hero.ranged) { tp = P.sheathing === reach ? posed('stance') : posed('relaxed'); k = 12; }
+      else { tp = reach ? POSE.draw : P.sheathing ? POSE.relaxed : P.t < 0.38 ? POSE.drawOut : POSE.stance; k = reach ? 20 : 16; }
       if (fw) desired.copy(fwdV).multiplyScalar(2.2);
       if (lf && !target) P.yaw += 2 * dt; if (rt && !target) P.yaw -= 2 * dt;
       moving = true;
@@ -3985,7 +4021,7 @@ function updatePlayer(dt) {
       // A press that broke the chain (too early), or one after the last strike of the combo, is never just swallowed:
       // pressed again once this cut has landed, it starts a fresh chain from the first strike.
       if (wantAttack) {
-        const chainable = P.step < COMBO.length - 1 && !P.failed;
+        const chainable = P.step < combo().length - 1 && !P.failed;
         if (chainable && P.t < winStart - 0.12) { P.failed = true; P.queued = null; popText(hero.swordTip.getWorldPosition(new V3()), 'TOO EARLY', 'timing'); }
         else if (P.t >= winStart - 0.12) P.queued = { l: swL, r: swR, f: swF, at: P.t, fresh: !chainable };
       }
@@ -3997,14 +4033,20 @@ function updatePlayer(dt) {
       }
       if (wantDodge && P.t > w + a && target && P.st >= 18) { startDodge(); hero.bladeMat.emissive.setRGB(0, 0, 0); break; }
       if (wantDodge && P.t > w + a && !target && P.st >= 8) { startJump(fw); hero.bladeMat.emissive.setRGB(0, 0, 0); break; }
-      if (!P.swungSound && P.t >= w * 0.7) { SFX.swing(P.step); P.swungSound = true; }
+      if (!P.swungSound && !P.swing.shot && P.t >= w * 0.7) { SFX.swing(P.step); P.swungSound = true; }
       if (P.t < w && target) P.yaw = dampAng(P.yaw, yawTo(P.pos, target.pos), 10, dt);
       else if (P.t < w) { if (lf) P.yaw += 1.2 * dt; if (rt) P.yaw -= 1.2 * dt; }
       let v = 0;
       if (P.t >= w * 0.5 && P.t < w + a) v = P.swing.lunge * 2.6; else if (P.t < w + a + r * 0.3) v = P.swing.lunge * 0.5;
       desired.copy(fwdV).multiplyScalar(v); velK = 20;
-      const sw = P.swing, seq = sw.seq, W = POSE[sw.w], base = POSE.stance, last = POSE[seq[seq.length - 1]];
-      if (P.t < w) tp = blend(base, W, easeOut(P.t / w));                       // quick wind-up that hangs for an instant
+      const sw = P.swing, base = posed('stance');
+      if (sw.side && P.t < w) desired.copy(rightV).multiplyScalar(sw.side * 4.6 * Math.min(1, P.t / 0.08) * (1 - P.t / w)); // the archer slips aside as he draws
+      const seq = sw.seq || ['stance'], W = POSE[sw.w] || base, last = POSE[seq[seq.length - 1]];
+      if (sw.shot) { // the archer's and the wizard's: it flies at the moment a blade would land
+        const to = posed(sw.aim), from = sw.from ? posed(sw.from) : to;
+        if (P.seg < 0 && P.t >= w) { P.seg = 0; cast.loose(hero); }
+        tp = P.t < w ? blend(base, from, easeOut(Math.min(1, P.t / (w * 0.7)))) : P.t < w + a ? blend(from, to, ease((P.t - w) / a)) : blend(to, base, ease(clamp((P.t - w - a - r * 0.3) / (r * 0.7), 0, 1)));
+      } else if (P.t < w) tp = blend(base, W, easeOut(P.t / w));                       // quick wind-up that hangs for an instant
       else if (P.t < w + a + 0.025) {
         const u = Math.min(0.9999, (P.t - w) / a) * seq.length, i = Math.floor(u);
         const cutting = !sw.cuts || sw.cuts.includes(i);
@@ -4016,10 +4058,10 @@ function updatePlayer(dt) {
         tp = x < 0.3 ? blend(seq.length > 1 ? POSE[seq[seq.length - 2]] : W, last, 1 + 0.07 * Math.sin(Math.PI * x / 0.3))
           : blend(last, base, ease(clamp((x - 0.3) / 0.7, 0, 1)));
       }
-      tp = blend(tp, tp, 0); tp.hipR[1] += tp.spine[1] * 0.26; tp.spine[1] *= 0.82; // the hips turn into the blow, not just the chest
+      tp = blend(tp, tp, 0); if (!sw.shot) { tp.hipR[1] += tp.spine[1] * 0.26; tp.spine[1] *= 0.82; } // the hips turn into the blow, not just the chest
       if (sw.spin) P.visYaw = -Math.PI * 2 * ease(clamp((P.t - w * 0.3) / (w * 0.7 + a * 1.1), 0, 1)); // the whole body goes round, slow enough to read
-      k = 30;
-      const inWin = P.step < COMBO.length - 1 && !P.failed && P.t >= winStart - 0.12;
+      k = sw.shot ? 22 : 30;
+      const inWin = P.step < combo().length - 1 && !P.failed && P.t >= winStart - 0.12;
       const g = inWin ? 0.6 + 0.4 * Math.sin(P.t * 40) : 0;
       hero.bladeMat.emissive.setRGB(0.9 * g, 0.55 * g, 0.2 * g);
       if (P.t >= tot) { P.state = 'idle'; hero.bladeMat.emissive.setRGB(0, 0, 0); if (!P.failed) { P.chainGrace = 0.3; P.lastStep = P.step; } }
@@ -4073,13 +4115,13 @@ function updatePlayer(dt) {
       break;
     }
   }
-  if (!tp) tp = P.drawn ? POSE.stance : POSE.relaxed;
+  if (!tp) tp = P.drawn ? posed('stance') : posed('relaxed');
 
   // ---- locomotion, layered on top of the upper-body pose
   P.vel.x = damp(P.vel.x, desired.x, velK, dt); P.vel.z = damp(P.vel.z, desired.z, velK, dt);
   const spd = Math.hypot(P.vel.x, P.vel.z);
   // standing about with the sword away, he eases into a looser stance, and out of it the moment he moves or draws
-  P.ease = damp(P.ease || 0, tp === POSE.relaxed && P.state === 'idle' && desired.lengthSq() < 0.01 && spd < 0.3 ? 1 : 0, 5, dt);
+  P.ease = damp(P.ease || 0, tp === posed('relaxed') && P.state === 'idle' && desired.lengthSq() < 0.01 && spd < 0.3 ? 1 : 0, 5, dt);
   tp = P.ease > 0.01 ? blend(tp, atEase(time), P.ease) : blend(tp, tp, 0);
   P.gaitW = damp(P.gaitW, moving && spd > 0.3 ? 1 : 0, 9, dt); // the cycle eases in and out instead of snapping on
   const gw = P.gaitW;
@@ -4090,8 +4132,9 @@ function updatePlayer(dt) {
     const fdot = spd > 0.05 ? (P.vel.x * fwdV.x + P.vel.z * fwdV.z) / spd : 1, sdot = spd > 0.05 ? (P.vel.x * rightV.x + P.vel.z * rightV.z) / spd : 0;
     const dir = fdot < -0.3 ? -1 : 1, fa = Math.max(0.3, Math.abs(fdot));
     // legs: swing from the hip; the knee folds only on the leg travelling forward and folds deeper at a run
-    tp.lHip[0] = tp.lHip[0] * (1 - 0.75 * gw) - s * 0.7 * a * dir * fa; tp.rHip[0] = tp.rHip[0] * (1 - 0.75 * gw) + s * 0.7 * a * dir * fa;
-    tp.lKn[0] = lerp(tp.lKn[0], 0.12 + Math.max(0, c * dir) * (1.1 + run * 0.5) * a, gw); tp.rKn[0] = lerp(tp.rKn[0], 0.12 + Math.max(0, -c * dir) * (1.1 + run * 0.5) * a, gw);
+    const leg = hero.stride || 1; // shorter in a robe
+    tp.lHip[0] = tp.lHip[0] * (1 - 0.75 * gw) - s * 0.7 * leg * a * dir * fa; tp.rHip[0] = tp.rHip[0] * (1 - 0.75 * gw) + s * 0.7 * leg * a * dir * fa;
+    tp.lKn[0] = lerp(tp.lKn[0], 0.12 + Math.max(0, c * dir) * (1.1 + run * 0.5) * a * leg, gw); tp.rKn[0] = lerp(tp.rKn[0], 0.12 + Math.max(0, -c * dir) * (1.1 + run * 0.5) * a * leg, gw);
     // side-stepping: the legs open and close across the body instead of scissoring forward
     tp.lHip[2] += s * 0.24 * sdot * a; tp.rHip[2] += s * 0.24 * sdot * a;
     // pelvis and chest: the hips twist with the stride and dip over the swinging leg, the chest counter-rotates, the head stays level
@@ -4174,7 +4217,7 @@ function updatePlayer(dt) {
   updateCloth(dt);
   plantFeet(dt);
   hero.root.updateMatrixWorld(true);
-  if (P.state === 'attack') {
+  if (P.state === 'attack' && !P.swing.shot) {
     const { w, a } = P.times;
     if (P.t > w * 0.55 && P.t < w + a + 0.07) trail.push(hero.swordBase.getWorldPosition(new V3()), hero.swordTip.getWorldPosition(new V3()), P.swingType === 'heavy' ? 1.4 : 1);
   }
@@ -4197,6 +4240,38 @@ function separate() {
   }
 }
 
+// ============================================================ who you play
+// The archer and the wizard (characters.js). Their shots strike through the same Beast.takeHit as the sword.
+const cast = createCast({ std, scene, P, hero, beasts, obstacles, ARENA_R, fxAdd, fxDust, net, nz, tn, groundH, SFX, rimHighlight, clothMotion, bendBody, pose, popText, dust,
+  time: () => time, target: () => currentTarget(), leather: () => heroTemplate?.tex.leather, standIn: () => CHARACTERS.swordsman.build(),
+  kick: v => { shake = Math.max(shake, v); }, scorch: (x, z) => Marks.scuff(x, z, rand(0, 6), 2),
+  lightly(fn) { const h = hitStop, v = shake; fn(); hitStop = Math.max(h, Math.min(hitStop, 0.045)); shake = Math.max(v, shake * 0.55); } }); // a hit from afar doesn't jolt the archer's own arm
+SFX.stow = () => { nz({ dur: 0.2, f0: 700, f1: 1500, q: 1.2, gain: 0.14 }); tn({ dur: 0.08, f0: 210, f1: 150, gain: 0.12, delay: 0.1 }); };
+Object.assign(CHARACTERS, cast.list);
+// puts another character in his place, standing as he stood
+function wearCharacter(id) {
+  hero.root.traverse(o => o.skeleton?.dispose()); hero.root.removeFromParent();
+  for (const k of Object.keys(hero)) delete hero[k];
+  Object.assign(hero, CHARACTERS[id].build()); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
+  if (hero.cloth) Object.assign(cloth, hero.cloth);
+  const full = P.hp / P.maxHp; P.char = id; P.maxHp = CHARACTERS[id].hp; P.hp = P.ghostHp = Math.round(full * P.maxHp);
+  if (P.state === 'attack' || P.state === 'draw') P.state = 'idle';
+  setSwordInHand(P.drawn); setShieldOnArm(P.drawn); shieldArm.on = false; titleT = 0;
+}
+// the player's choice: fetches the character if need be, and is remembered
+async function chooseCharacter(id, keep = true) {
+  if (!CHARACTERS[id]) id = 'swordsman';
+  settings.char = id; if (keep) saveSettings(); paintPicker(id);
+  try { await CHARACTERS[id].load?.(); } catch (e) { if (settings.char === id) { settings.char = P.char; paintPicker(P.char); $('pickSay').textContent = 'Could not load. Try again.'; } return; }
+  if (settings.char === id && P.char !== id && !xrActive) wearCharacter(id);
+  paintPicker(settings.char);
+}
+function paintPicker(id) {
+  for (const b of document.querySelectorAll('[data-char]')) { const on = b.dataset.char === id; b.setAttribute('aria-pressed', on); b.classList.toggle('busy', on && !CHARACTERS[id].ready); }
+  $('pickSay').textContent = CHARACTERS[id].about;
+}
+for (const b of document.querySelectorAll('[data-char]')) b.onclick = () => chooseCharacter(b.dataset.char);
+
 // ============================================================ rounds
 const game = { state: 'title', round: 0, betweenT: 0, deadT: 0, msgT: 0, victoryT: 0 };
 const $ = id => document.getElementById(id);
@@ -4211,42 +4286,58 @@ function updateMsg(rdt) {
   if (game.victoryT > 0 && (game.victoryT -= rdt) <= 0 && game.state === 'between') showMsg('VICTORY', 'catch your breath', 3);
   if (game.msgT > 0 && (game.msgT -= rdt) <= 0) { $('msg').style.opacity = 0; $('sub').style.opacity = 0; }
 }
-function startRound(n) {
+function clearRound(n) {
   game.round = n; game.state = 'play'; game.victoryT = 0;
   for (const e of beasts) e.dispose();
   beasts.length = 0; lockTarget = null; // a restart clears living birds away: don't stay locked on to one that is gone
+  $('round').textContent = 'ROUND ' + toRoman(n);
+}
+function announce(text, sub) { showMsg(text, sub); SFX.gong(); }
+function startRound(n) {
+  clearRound(n); net.roundBegins(n);
   // Rounds alternate: odd rounds bring a pack of plain Thornbeaks, one more each time (1, 2, 3, 4 at most), slowly
   // getting tougher; even rounds bring a single harder bird, alone: an Ashen Thornbeak in round two, a Bloodcrest from
   // round four, each stronger than the pack before it.
   const k = Math.floor(n / 2), lone = n % 2 === 0;
   const count = lone ? 1 : Math.min(4, k + 1), kind = lone ? Math.min(PALETTES.length - 1, k) : 0;
   const level = lone ? n + 1 : 1 + Math.floor(k * 0.75);
-  for (let i = 0; i < count; i++) beasts.push(new Beast(level, (i - (count - 1) / 2) * 0.6, 1.2 + i * 2.4, kind));
-  $('round').textContent = 'ROUND ' + toRoman(n);
+  for (let i = 0; i < count; i++) spawnEnemy('thornbeak', level, (i - (count - 1) / 2) * 0.6, 1.2 + i * 2.4, kind);
   const nm = PALETTES[kind].name.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
-  showMsg('ROUND ' + toRoman(n), count > 1 ? `${count} Thornbeaks enter the stockade` : lone ? `the ${nm} enters the stockade, alone` : 'a Thornbeak enters the stockade');
-  SFX.gong();
+  const says = count > 1 ? `${count} Thornbeaks enter the stockade` : lone ? `the ${nm} enters the stockade, alone` : 'a Thornbeak enters the stockade';
+  net.roundSays('ROUND ' + toRoman(n), says); announce('ROUND ' + toRoman(n), says);
+}
+// a guest in someone else's fight: the host's rounds come to him (net.js)
+function followRound(n, fresh) {
+  if (fresh) { closeSheet(); if (paused) resumeGame(); if (xrActive && vr.menuOpen) vr.closeMenu(); $('overlay').classList.add('hidden'); goFullscreen(); resetHero(); if (!xrActive) lockPointer(); }
+  else { if (P.state === 'dead') revive(); P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); }
+  game.healLeft = 0; clearRound(n);
 }
 function onBeastDeath() {
-  if (beasts.every(e => e.dead) && game.state === 'play') {
-    game.state = 'between'; game.betweenT = 4.2;
-    // the breather heals: the same 45% as ever, but it flows back into the bar over the pause instead of landing at
-    // the next gong, so "catch your breath" is something you see
-    game.healLeft = Math.min(P.maxHp - P.hp, P.maxHp * 0.45);
-    game.victoryT = 0.6;
-  }
+  if (net.guest) return; // the host says when a round is won
+  if (beasts.every(e => e.dead) && game.state === 'play') { startBreather(); net.breather(); }
 }
+function startBreather() {
+  game.state = 'between'; game.betweenT = 4.2;
+  // the breather heals: the same 45% as ever, but it flows back into the bar over the pause instead of landing at
+  // the next gong, so "catch your breath" is something you see
+  game.healLeft = Math.min(P.maxHp - P.hp, P.maxHp * 0.45);
+  game.victoryT = 0.6;
+}
+// co-op: who fell in a round that the others won gets up again in the breather
+function revive() { Object.assign(P, { state: 'getup', t: 0, hp: 1, pain: 0, iframes: 1 }); game.healLeft = P.maxHp * 0.45; }
 // the furthest round ever reached, kept in this browser: the game-over card shows it, and marks a new one
 let bestRound = 0; try { bestRound = +localStorage.getItem('arena-best') || 0; } catch (e) { /* storage unavailable */ }
 const showBest = () => { $('titleBest').textContent = bestRound > 0 ? 'Your best: round ' + toRoman(bestRound) : ''; }; // on the title screen
 showBest();
 const FALLEN_TIPS = ['Watch the eyes: they flare before every strike.', 'Parry the pecks, step back from the charge, then punish the recovery.', 'Wait for the blade to glint before you strike again.', 'Get behind a beast: a cut in the back always staggers it.'];
 let fallenN = 0;
-function onPlayerDeath() {
+function onPlayerDeath() { if (!net.fell()) gameOver(); }
+function gameOver() {
   game.state = 'dead'; game.deadT = 0; // (the thud comes when he hits the ground: fallBack)
   const prevBest = bestRound, newBest = game.round > prevBest;
   if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
   setTimeout(() => {
+    if (game.state !== 'dead') return; // in co-op the host may have started again already
     if (xrActive) { vr.openMenu('fallen'); return; }
     $('fallenRound').textContent = 'You reached round ' + toRoman(game.round) + '.';
     $('fallenBest').textContent = newBest ? (prevBest ? 'A new best!' : '') : 'Your best: round ' + toRoman(prevBest);
@@ -4260,28 +4351,30 @@ function resetHero() {
   Object.assign(P, { hp: P.maxHp, st: P.maxSt, state: 'idle', t: 0, combo: 0, ghostHp: P.maxHp, iframes: 0, pain: 0, jy: 0, vy: 0,
     queued: null, pendingAtk: null, atkBuf: null, chainGrace: 0, comboT: 0, mercyT: 0 });
   hero.bladeMat.emissive.setRGB(0, 0, 0); trail.samples.length = 0; hitStop = slowMo = shake = 0; // a restart can cut a swing or a hit short
-  P.pos.set(0, 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI;
+  P.pos.set([0, 1.7, -1.7, 3.4][net.slot], 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI; // companions side by side
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
+  cast.clear();
   Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
   if (xrActive) vr.reset();
 }
 function resetGame() { resetHero(); startRound(1); }
 // back to the title screen from a paused or lost fight
 function quitToTitle() {
+  net.leave();
   if (paused) { paused = false; $('pause').classList.add('hidden'); Music.duck(false); last = performance.now(); }
   resetHero();
   for (const e of beasts) e.dispose();
   beasts.length = 0; lockTarget = null;
-  P.drawn = false; setSwordInHand(false); setShieldOnArm(false);
+  P.drawn = false; setSwordInHand(false); setShieldOnArm(false); cast.clear();
   game.state = 'title'; game.round = game.victoryT = game.healLeft = 0; game.msgT = 1e-6; // the next step clears any message
   pressed.clear();
   showOverlay('title');
 }
 function toRoman(n) { const r = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]; let s = ''; for (const [v, c] of r) while (n >= v) { s += c; n -= v; } return s; }
 
-function showOverlay(id) { // 'title' or 'fallen'
-  for (const k of ['title', 'fallen']) $(k).classList.toggle('hidden', k !== id);
+function showOverlay(id) { // 'title', 'party' or 'fallen'
+  for (const k of ['title', 'party', 'fallen']) $(k).classList.toggle('hidden', k !== id);
   $('overlay').classList.toggle('dead', id === 'fallen');
   $('overlay').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -4294,10 +4387,11 @@ function begin() {
   lockPointer();
 }
 $('startBtn').onclick = $('againBtn').onclick = begin;
+$('partyBtn').onclick = () => { showOverlay('party'); $('partyHost').focus({ preventScroll: true }); };
 
 // ============================================================ pause menu
 // res: 'auto' (adapts to the frame rate) or a fixed share of the full resolution. Phones start without light shafts.
-const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic', vrMove: 'both', vrTurn: 'snap', vrHand: 'right' };
+const settings = { sens: 1, sound: 0.6, bright: 1, shake: 1, weather: 'dynamic', res: 'auto', perf: false, shafts: !TOUCH, controls: 'classic', vrMove: 'both', vrTurn: 'snap', vrHand: 'right', char: 'swordsman' };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-settings') || '{}')); } catch (e) { /* storage unavailable */ }
 // brightness (like medieval-sim's): scales the tone-mapping exposure, so it lifts the gloom without washing out the sky
 const applyBright = () => Daylight.update(); // brightness scales the exposure, which the time of day also sets
@@ -4400,10 +4494,11 @@ function menuPick() {
   const m = openMenu(), f = document.activeElement; if (!m) return;
   if (m.contains(f) && f !== m) f.tagName === 'SELECT' ? menuMove(1, 0) : f.click(); else mainButton(m)?.click();
 }
-function menuBack() { if (sheetOpen()) closeSheet(); else if (paused) resumeGame(); }
+function menuBack() { if (sheetOpen()) closeSheet(); else if (paused) resumeGame(); else if (!net.on && $('party').offsetParent) $('partyBack').click(); }
 function menuKey(e) {
   if (e.ctrlKey || e.altKey || e.metaKey) return;
   const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.code], f = document.activeElement;
+  if (f?.type === 'text' && !(d && d[1]) && e.code !== 'Escape') { if (e.key === 'Enter' && !e.repeat) $(f.dataset.enter)?.click(); return; } // typing
   if (d) { e.preventDefault(); menuMove(...d); }
   else if (e.code === 'Escape') { if (!e.repeat) menuBack(); }
   else if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); if (!e.repeat) menuPick(); }
@@ -4925,7 +5020,7 @@ function updateHUD(dt) {
   setBar(H('php', '.fill'), P.hp / P.maxHp);
   setBar(H('php', '.ghost'), P.ghostHp / P.maxHp);
   setBar(H('pst', '.fill'), P.st / P.maxSt);
-  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? `KNOCKED DOWN — ${touch.portrait ? 'TAP' : touch.enabled ? 'TAP STRIKE' : gamepad.active ? 'PRESS A' : 'SPACE'} TO RISE` : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + 'SWORD DRAWN') : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
+  putText(H('stance'), P.state === 'down' ? (P.t > 0.7 ? `KNOCKED DOWN — ${touch.portrait ? 'TAP' : touch.enabled ? 'TAP STRIKE' : gamepad.active ? 'PRESS A' : 'SPACE'} TO RISE` : 'KNOCKED DOWN') : P.drawn ? (P.state === 'block' ? 'GUARD' : (currentTarget() ? 'LOCKED · ' : '') + (hero.weapon ? hero.weapon + ' READY' : 'SWORD DRAWN')) : (touch.portrait ? 'UNARMED — TAP TO STRIKE' : touch.enabled ? 'UNARMED — TAP DRAW' : gamepad.active ? 'UNARMED — PRESS Y TO DRAW' : gothic() ? 'UNARMED — PRESS CTRL' : 'UNARMED — CLICK TO DRAW'));
   const tgt = shownFoe();
   const eb = H('ebox');
   if (tgt && game.state !== 'title') {
@@ -5197,14 +5292,14 @@ function loop(now, xrFrame) {
   // `now` is when the frame began, which after a long load can lie before the `last` set at the end of it. Time must not
   // run backwards then: every eased motion would run away from its target, and the hero's arms fold through his body.
   const rdt = clamp((now - last) / 1000, 0, 0.05); last = now;
-  if (xrActive && vr.menuOpen) {
+  if (xrActive && vr.menuOpen && !net.on) { // (in company the fight doesn't wait for a menu)
     vr.update(rdt, xrFrame);
     Weather.silence();
     if (!window.__noRender) drawFrame();
     pressed.clear();
     return;
   }
-  if (paused) { gamepad.poll(rdt); Weather.silence(); if (!window.__noRender) drawFrame(); pressed.clear(); return; }
+  if (paused && !net.on) { gamepad.poll(rdt); Weather.silence(); if (!window.__noRender) drawFrame(); pressed.clear(); return; }
   tick(rdt, xrFrame);
   if (!xrActive) { adaptResolution((now - prevNow) / 1000); prevNow = now; }
   if (!window.__noRender) { if (!xrActive) GPUT?.begin(); drawFrame(); if (!xrActive) GPUT?.end(); } // debug: __noRender = true keeps the page responsive in software-rendered tests
@@ -5217,22 +5312,24 @@ function tick(rdt, xrFrame) {
   else vr.update(rdt, xrFrame);
   let dt = rdt; realT += rdt;
   if (hitStop > 0) { hitStop -= rdt; dt *= 0.06; }
-  else if (slowMo > 0) { slowMo -= rdt; dt *= 0.35; }
+  else if (slowMo > 0 && !net.on) { slowMo -= rdt; dt *= 0.35; }
   time += dt;
+  net.update(rdt);
 
   if (game.state !== 'title') {
     updatePlayer(dt);
     const tg = xrActive ? null : currentTarget(), cand = !xrActive && !tg && P.drawn && P.state !== 'dead' ? acquireLock() : null;
     for (const e of beasts) e.hl = e === tg ? 1 : e === cand ? 0.35 : 0;
-    if (!window.__freezeAI) for (const e of beasts) e.update(dt);
-    separate();
+    if (net.guest) net.follow(rdt); // the host runs them
+    else if (!window.__freezeAI) for (const e of beasts) net.on ? net.drive(e, rdt) : e.update(dt); // (one player's hit stop doesn't hold up the others)
+    separate(); if (net.host) net.push(separate);
     if (xrActive) vr.postPhysics(dt, rdt);
     if (game.state === 'between') {
       game.betweenT -= rdt;
       if (game.healLeft > 0 && P.state !== 'dead' && game.betweenT < 3.6) { // after the last kill's hit-stop and slow-mo
         const h = Math.min(game.healLeft, P.maxHp * 0.45 / 2.6 * rdt); P.hp = Math.min(P.maxHp, P.hp + h); game.healLeft -= h;
       }
-      if (game.betweenT <= 0) { if (P.state !== 'dead') P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; startRound(game.round + 1); }
+      if (game.betweenT <= 0 && !net.guest) { if (P.state === 'dead') revive(); P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; startRound(game.round + 1); }
     }
   } else {
     applyHero(breathe(atEase(CALM ? 0 : time), CALM ? 0 : time), titleT > 0 ? 6 : 1e4, dt); titleT += dt; // the first frame takes the pose at once
@@ -5249,12 +5346,14 @@ function tick(rdt, xrFrame) {
   updateBanners();
   const fighting = game.state === 'play' && beasts.some(e => !e.dead && e.state !== 'wait');
   Music.setTheme(fighting ? 'fight' : Daylight.st.night > 0.5 ? 'night' : 'day');
-  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt);
-  if (!xrActive) updateCamera(rdt);
+  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt); cast.update(dt);
+  const friend = xrActive ? null : net.watched(); // fallen, you watch a companion fight on
+  if (friend) net.asPlayer(friend, () => updateCamera(rdt)); else if (!xrActive) updateCamera(rdt);
   else vr.updateHUD(rdt);
   sky.position.copy(camWorldPos());
   if (!xrActive) { updateHUD(rdt); updatePops(rdt); }
   updateMsg(rdt);
+  net.send(rdt);
 }
 
 // ============================================================ WebXR / Oculus Quest 2
@@ -5823,7 +5922,7 @@ const vr = unseeded(() => {
       ctx.font = '22px sans-serif'; ctx.fillStyle = '#e8d8b8';
       ctx.fillText('Reached round ' + toRoman(game.round), W / 2, 122);
       menuButtons = [
-        { id: 'again', label: 'Fight Again', y: 185, h: 66, main: true },
+        { id: 'again', label: net.guest ? 'Waiting for the host' : 'Fight Again', y: 185, h: 66, main: true },
         { id: 'exit', label: 'Exit VR', y: 275, h: 60 },
       ];
     } else {
@@ -5835,7 +5934,7 @@ const vr = unseeded(() => {
         { id: 'move', label: 'Move: ' + mvLabel, y: 174, h: 50 },
         { id: 'turn', label: 'Turn: ' + tnLabel, y: 234, h: 50 },
         { id: 'hand', label: 'Sword: ' + hdLabel, y: 294, h: 50 },
-        { id: 'restart', label: 'Restart', y: 356, h: 50 },
+        { id: 'restart', label: net.guest ? 'Only the host restarts' : 'Restart', y: 356, h: 50 },
         { id: 'exit', label: 'Exit VR', y: 416, h: 50 },
       ];
     }
@@ -5870,7 +5969,7 @@ const vr = unseeded(() => {
 
   function activateMenuBtn(id) {
     if (id === 'resume') closeMenu();
-    else if (id === 'again' || id === 'restart') { closeMenu(); resetGame(); }
+    else if (id === 'again' || id === 'restart') { if (net.guest) return; closeMenu(); resetGame(); }
     else if (id === 'move') {
       const order = ['both', 'stick', 'teleport'];
       settings.vrMove = order[(order.indexOf(settings.vrMove || 'both') + 1) % order.length];
@@ -5948,6 +6047,7 @@ const vr = unseeded(() => {
     }
 
     if (state.menuOpen) {
+      state.moveVel.set(0, 0, 0);
       if (btnHit(dom, 0) || btnHit(off, 0)) state.menuClickPending = domHand();
       if (state.menuMode === 'fallen' && (btnHit(dom, 4) || btnHit(off, 4))) activateMenuBtn('again');
       for (const s of slots) { const bs = s.inputSource?.gamepad?.buttons; if (bs) for (let i = 0; i < bs.length; i++) s.prevBtns[i] = btnState(s, i); }
@@ -6240,10 +6340,11 @@ const vr = unseeded(() => {
   }
 
   function onSessionStart(session = null) {
+    if (hero.ranged) wearCharacter('swordsman'); // in a headset the sword is in your own hand: for now only he fights there
     xrActive = true; state.active = true; state.session = session; state.menuOpen = false;
     sortedFor = -1;
     if (paused) { paused = false; $('pause').classList.add('hidden'); }
-    if (game.state === 'title' || game.state === 'dead') { $('overlay').classList.add('hidden'); resetGame(); }
+    if (game.state === 'title' || game.state === 'dead') { $('overlay').classList.add('hidden'); if (net.guest) resetHero(); else resetGame(); } // a guest waits for the host inside
     P.drawn = true;
     hero.root.visible = false;
     rig.visible = true;
@@ -6284,12 +6385,12 @@ const vr = unseeded(() => {
     for (const o of popPool) { o.active = false; o.sp.visible = false; }
     camera.remove(vigQuad);
     rig.remove(camera);
-    hero.root.visible = true;
+    hero.root.visible = true; if (settings.char !== P.char) chooseCharacter(settings.char, false);
     shieldMount.visible = false; setSwordInHand(P.drawn, false); setShieldOnArm(P.drawn, false);
     camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
     sortLayers();
-    if (canPause()) pauseGame();
+    if (canPause()) pauseGame(); else if (game.state === 'title') showOverlay(net.on ? 'party' : 'title'); else if (game.state === 'dead') showOverlay('fallen');
   }
 
   async function enter() {
@@ -6380,7 +6481,7 @@ const vr = unseeded(() => {
 
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
+window.__game = { net, cast, wearCharacter, chooseCharacter, CHARACTERS, ENEMIES, spawnEnemy, eachPlayer, Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
   P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE, vr,
   startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
@@ -6390,6 +6491,14 @@ window.__game = { Beast, SFX, Marks, impact, punch, cloth, contacts, bolt: Arena
   bench(n = 5) { renderer.setPixelRatio(1); const t0 = performance.now(); for (let i = 0; i < n; i++) { tick(1 / 60); drawFrame(); renderer.getContext().finish(); } const ms = (performance.now() - t0) / n; renderer.setPixelRatio(pixelRatio); return { ms: +ms.toFixed(1), calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; }, hold(code, v = true) { keys[code] = v; },
   step(seconds, fps = 60) { for (let i = 0; i < Math.round(seconds * fps); i++) { tick(1 / fps); pressed.clear(); } },
 };
+let newsT = 0;
+net.attach({ P, hero, beasts, game, scene, camera, settings, POSE, SFX, CHARACTERS, ENEMIES, PRESSING, Trail, groundH, camWorldPos, bloodBurst, showMsg, hitPlayer,
+  toRoman, begin, quitToTitle, gameOver, revive, startBreather, followRound, announce, wakeAudio: initAudio, xr: () => xrActive,
+  openTitle: () => showOverlay('title'), openParty: () => showOverlay('party'),
+  news(text) { $('news').textContent = text; $('news').style.opacity = 1; clearTimeout(newsT); newsT = setTimeout(() => { $('news').style.opacity = 0; }, 3500); },
+  // a blow somebody else dealt or took: it shows, but doesn't stop or shake this player's own picture
+  quietly(fn) { const k = [hitStop, slowMo, shake, punch.fov], v = punch.vel.clone(); try { fn(); } finally { [hitStop, slowMo, shake, punch.fov] = k; punch.vel.copy(v); } },
+  background() { const now = performance.now(), dt = clamp((now - last) / 1000, 0, 0.05); last = now; tick(dt); pressed.clear(); } });
 SFX.crackle = () => nz({ dur: 0.03, type: 'highpass', f0: 2200, f1: 3200, gain: rand(0.01, 0.04) });
 // ============================================================ loading: build + warm up every shader before play
 // Physical materials (clearcoat/sheen) are slow to compile on Windows/ANGLE; doing it here instead of
@@ -6410,9 +6519,10 @@ async function preload() {
     THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 14));
     try {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
-      scene.remove(hero.root); Object.assign(hero, buildHeroGLB(h.scene, tex)); hero.root.userData.occluder = true; scene.add(hero.root); sortedFor = -1;
+      heroTemplate = { scene: h.scene, tex }; 
     } catch (e) { console.warn('hero.glb failed to load, using primitive hero', e); }
-    try { hero.shield = await loadShield(); hero.netParts = [hero.shield]; setShieldOnArm(false); } catch (e) { console.warn('shield.glb failed to load, he fights without', e); }
+    try { shieldTemplate = await loadShield(); } catch (e) { console.warn('shield.glb failed to load, he fights without', e); }
+    wearCharacter('swordsman'); await chooseCharacter(settings.char, false);
     try { beastTemplate = await loadBeast(); for (const t of beastTemplate.maps) if (t) renderer.initTexture(t); } // no hitch when the next kind walks in
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
   });
@@ -6439,7 +6549,7 @@ async function preload() {
   THREE.DefaultLoadingManager.onProgress = undefined;
   loadTo(100); $('loadStep').textContent = 'Ready';
   $('loading').classList.add('hidden');
-  showOverlay('title');
+  showOverlay(net.invited ? 'party' : 'title');
   vr.checkSupport();
   last = performance.now();
   renderer.setAnimationLoop(loop);
