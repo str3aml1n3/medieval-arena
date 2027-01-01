@@ -140,10 +140,12 @@ class Ally {
     }
     this.parts.forEach((o, i) => {
       const p = a.p?.[i], q = b.p?.[i] || p; if (!p || p[1] !== -1 || !p[0]) return;
-      const main = o === R.sword, left = (a.vr[2] === 1) === main, at = tA.set(...[2, 3, 4].map(n => lerp(p[n], q[n], k))).add(this.free.position);
+      const main = o === R.sword, left = (a.vr[2] === 1) === (main !== !!R.vrOff), // (a bow is held in the other hand)
+        at = tA.set(...[2, 3, 4].map(n => lerp(p[n], q[n], k))).add(this.free.position);
       qA.set(p[5], p[6], p[7], p[8]).slerp(qB.set(q[5], q[6], q[7], q[8]), k).normalize();
       if (main && R.grip) at.sub(tB.copy(R.grip).applyQuaternion(qA)); // where the wrist has to be for the fist to close on the hilt
       reach(j, left ? 'l' : 'r', at, main ? qA : null);
+      if (main && R.nock) { R.sword.updateWorldMatrix(true, false); reach(j, left ? 'r' : 'l', R.nock.getWorldPosition(new V3()), null); } // the other one is at the string
     });
   }
 }
@@ -460,7 +462,7 @@ export function createNet() {
     if (xr) { const eye = g.camWorldPos(new V3()), d = g.camera.getWorldDirection(new V3()); s.vr = [r3(eye.y - base.y), r3(Math.asin(clamp(d.y, -1, 1))), g.settings.vrHand === 'left' ? 1 : 0]; }
     else { s.j = []; for (const k of keys) { const q = h.j[k].rotation; s.j.push(r3(q.x), r3(q.y), r3(q.z)); } s.h = r3(h.j.hips?.position.y ?? 0.98); }
     s.p = looseParts(h).map(o => {
-      const at = spots.indexOf(o.parent); if (at >= 0 && !xr) return [o.visible ? 1 : 0, at, ...arr(o.position), ...qarr(o.quaternion)];
+      const at = spots.indexOf(o.parent); if (at >= 0 && (!xr || h.netSpots?.includes(o.parent))) return [o.visible ? 1 : 0, at, ...arr(o.position), ...qarr(o.quaternion)];
       if (!o.parent) return [0, -1, 0, 0, 0, 0, 0, 0, 1];
       let seen = true; for (let q = o; q; q = q.parent) seen &&= q.visible; // free in space: where it is, from his feet
       o.updateWorldMatrix(true, false); o.matrixWorld.decompose(tA, qA, tB); return [seen ? 1 : 0, -1, ...arr(base ? tA.sub(base) : tA.sub(root.position)), ...qarr(qA)];

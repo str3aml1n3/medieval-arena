@@ -166,7 +166,7 @@ export function createCast(g) {
   const legs = { lHip: [-0.3, 0, 0.07], lKn: [0.34, 0, 0], rHip: [0.26, 0, -0.1], rKn: [0.14, 0, 0] };
   const KIT = {
     archer: {
-      weapon: 'BOW', combo: ['quick', 'quick2', 'power'], sides: ['shotL', 'shotR'], guardCost: 1.5,
+      weapon: 'BOW', hint: 'TRIGGER AT THE STRING, PULL', vrOff: true, combo: ['quick', 'quick2', 'power'], sides: ['shotL', 'shotR'], guardCost: 1.5,
       swings: {
         quick: { shot: 'arrow', aim: 'aim', times: [0.34, 0.06, 0.42], dmg: 0.85, lunge: 0 }, quick2: { shot: 'arrow', aim: 'aim', times: [0.3, 0.06, 0.42], dmg: 0.9, lunge: 0 },
         power: { shot: 'pierce', aim: 'aim', times: [0.62, 0.07, 0.6], dmg: 1.9, lunge: 0, heavy: true },
@@ -180,7 +180,7 @@ export function createCast(g) {
       },
     },
     wizard: {
-      weapon: 'STAFF', combo: ['bolt', 'bolt2', 'fireball'], stride: 0.68, sides: ['fanL', 'fanR'], guardCost: 1,
+      weapon: 'STAFF', hint: 'TRIGGER: BOLT · HOLD: FIRE', combo: ['bolt', 'bolt2', 'fireball'], stride: 0.68, sides: ['fanL', 'fanR'], guardCost: 1,
       swings: {
         bolt: { shot: 'bolt', aim: 'cast', from: 'castW', times: [0.3, 0.1, 0.42], dmg: 0.95, lunge: 0.25 }, bolt2: { shot: 'bolt', aim: 'cast', from: 'castL', times: [0.28, 0.1, 0.42], dmg: 1, lunge: 0.25 },
         fireball: { shot: 'fire', aim: 'slam', from: 'slamW', times: [0.66, 0.12, 0.62], dmg: 1.7, lunge: 0.35, heavy: true },
@@ -345,13 +345,17 @@ export function createCast(g) {
   const fly = net.share('shot', (kind, p, v) => {
     if (!Object.hasOwn(KINDS, kind) || ![...p, ...v].every(Number.isFinite) || shots.length > 80) return null;
     const s = { kind, K: KINDS[kind], pos: new V3(...p), vel: new V3(...v), t: 0, mine: !net.remote, hit: new Set(), left: KINDS[kind].through || 1, o: picture(kind), from: new V3(...p) };
-    s.o.position.copy(s.pos); s.o.visible = true; if (s.o.userData.streaks) for (const k of s.o.userData.streaks) k.visible = true; flying.add(s.o); shots.push(s);
+    s.o.position.copy(s.pos); s.o.visible = true; s.o.traverse(x => x.layers.set(g.xr() ? 0 : 1)); // (a headset draws layer 0 only)
+    if (s.o.userData.streaks) for (const k of s.o.userData.streaks) k.visible = true; flying.add(s.o); shots.push(s);
     if (audible(p)) SHOTS[kind === 'pierce' ? 'bow' : kind === 'arrow' ? 'bow' : kind](kind === 'pierce');
     if (s.K.col) { fxAdd.emit(s.pos, still, s.K.col, kind === 'fire' ? 1.1 : 0.7, 0.12, 0, 0, 3, 0.8); }
     return s;
   });
   const SHOTS = {
     bow(heavy) { tn({ dur: 0.16, type: 'triangle', f0: heavy ? 210 : 260, f1: 90, gain: 0.3, attack: 0.001 }); nz({ dur: 0.05, type: 'highpass', f0: 2600, f1: 1500, gain: 0.22 }); nz({ dur: heavy ? 0.4 : 0.26, f0: 2400, f1: 900, q: 1.5, gain: heavy ? 0.2 : 0.12, delay: 0.02 }); },
+    nock() { nz({ dur: 0.04, type: 'highpass', f0: 2000, f1: 1200, gain: 0.12 }); tn({ dur: 0.05, f0: 420, f1: 300, gain: 0.08, attack: 0.001 }); },
+    creak(k) { nz({ dur: 0.09, f0: 500 + 400 * k, f1: 380 + 300 * k, q: 9, gain: 0.16 }); },
+    set() { tn({ dur: 0.3, type: 'sine', f0: 660, f1: 990, gain: 0.07 }); },
     bolt() { tn({ dur: 0.28, type: 'sine', f0: 980, f1: 260, gain: 0.16, vib: 50, vibF: 40 }); tn({ dur: 0.2, type: 'triangle', f0: 1960, f1: 620, gain: 0.05 }); nz({ dur: 0.24, f0: 1400, f1: 3600, q: 1.4, gain: 0.13 }); },
     shard() { tn({ dur: 0.18, type: 'sine', f0: rand(1200, 1700), f1: 500, gain: 0.07 }); nz({ dur: 0.14, f0: 3000, f1: 5200, q: 2, gain: 0.06 }); },
     fire() { nz({ dur: 0.6, type: 'lowpass', f0: 500, f1: 1500, gain: 0.5, attack: 0.03 }); tn({ dur: 0.4, f0: 130, f1: 60, gain: 0.35 }); },
@@ -360,13 +364,17 @@ export function createCast(g) {
     boom() { nz({ dur: 0.9, type: 'lowpass', f0: 1300, f1: 70, gain: 0.95, attack: 0.002 }); tn({ dur: 0.6, f0: 105, f1: 30, gain: 0.9 }); nz({ dur: 0.5, type: 'highpass', f0: 1500, f1: 3000, gain: 0.07, delay: 0.08 }); },
   };
   SFX.ward = heavy => { [520, 786, 1310].forEach((f, i) => tn({ dur: 0.5 - i * 0.1, f0: f, f1: f * 0.94, gain: (heavy ? 0.2 : 0.14) / (i + 1), attack: 0.002, vib: 8, vibF: 14 })); tn({ dur: 0.16, f0: 140, f1: 70, gain: 0.35 }); };
+  // lets a strike's shot fly from p towards d (world): only who sends it deals its damage
+  function send(S, p, d, strong = 1, speed = 1) {
+    const go = (kind, turn = 0) => { const c = Math.cos(turn), s = Math.sin(turn), v = [d.x * c + d.z * s, d.y, d.z * c - d.x * s].map(x => x * SPEED[kind] * speed), shot = fly(kind, p.toArray().map(x => +x.toFixed(3)), v.map(x => +x.toFixed(3))); if (shot) Object.assign(shot, { swing: S, dmg: S.dmg * strong }); };
+    if (S.shot === 'shards') for (const a of [-0.17, 0, 0.17]) go('shard', a); else go(S.shot);
+  }
   // his strike has come to the point where a blade would land: let fly
   function loose(R) {
     const S = P.swing; R.root.updateMatrixWorld(true); const p = new V3(), d = aimDir(R, new V3());
     if (R.nock) { R.sword.localToWorld(p.set(-0.02, -0.3, 0)); const far = tV.copy(p).sub(P.pos); if (far.length() > 2.5) p.copy(P.pos).add(tV.set(0, 1.45, 0)); } else R.swordTip.getWorldPosition(p);
     const e = mark(); if (e) { const was = d.clone(); centre(e, d); const t = d.distanceTo(p) / 30; if (e.vel) { d.x += e.vel.x * t * 0.7; d.z += e.vel.z * t * 0.7; } if (S.shot === 'arrow') d.y += 1.5 * t * t; d.sub(p); if (d.length() < 1 || d.dot(was) < 0) d.copy(was); d.normalize(); } // from where the shot really starts
-    const go = (kind, turn = 0) => { const c = Math.cos(turn), s = Math.sin(turn), v = [d.x * c + d.z * s, d.y, d.z * c - d.x * s].map(x => x * SPEED[kind]), shot = fly(kind, p.toArray().map(x => +x.toFixed(3)), v.map(x => +x.toFixed(3))); if (shot) Object.assign(shot, { swing: S, step: P.step, dmg: S.dmg * (1 + P.step * 0.12) }); };
-    if (S.shot === 'shards') for (const a of [-0.17, 0, 0.17]) go('shard', a); else go(S.shot);
+    send(S, p, d, 1 + P.step * 0.12);
     if (!R.nock) g.kick(0.12); else if (S.heavy) g.kick(0.1);
   }
   function wound(s, e, dir, share = 1) {
@@ -427,6 +435,89 @@ export function createCast(g) {
     if (s.mine) for (const e of [...beasts]) { if (e.dead || e.state === 'wait') continue; const d = Math.hypot(e.pos.x - p.x, e.pos.z - p.z) - e.radius; if (d > s.K.blast) continue; const away = new V3(e.pos.x - p.x, 0, e.pos.z - p.z); wound(s, e, away.lengthSq() > 0.05 ? away : dir, 1 - 0.55 * clamp(d / s.K.blast, 0, 1)); }
     return 'gone';
   }
+  // ---- in a headset the weapons are in the player's own hands. Every frame vr (game.js) hands over `I`: both fists in the
+  // rig's space (p, and q with +Z up along what is held and -Y out past the knuckles) with what is pressed, the pointing ray
+  // and the head in the world.
+  const qV = new Q4(), dirV = new V3(), posV = new V3();
+  // the beast nearest to a ray, if it is within `cone` radians of it, and how far above its middle the ray passes
+  let above = 0;
+  function along(o, d, cone) {
+    let best = null, bs = cone;
+    for (const e of beasts) {
+      if (e.dead || e.state === 'wait') continue; const c = centre(e, tV).sub(o), far = c.length(), s = e.s || 1; if (far > REACH + 6) continue;
+      const y = clamp(d.y / Math.max(0.2, Math.hypot(d.x, d.z)) * Math.hypot(c.x, c.z) - c.y, -0.6 * s, 0.6 * s); c.y += y; // (neck or legs count as well)
+      const a = c.angleTo(d) - Math.atan2(e.radius * 0.6, far); if (a < bs) { bs = a; best = e; above = y; }
+    }
+    return best;
+  }
+  // from p to where the beast `along` found will be when the shot gets there
+  function lead2(e, p, kind, out) { centre(e, out).y += above; const t = out.distanceTo(p) / SPEED[kind]; if (e.vel) { out.x += e.vel.x * t * 0.7; out.z += e.vel.z * t * 0.7; } if (kind === 'arrow') out.y += 1.5 * t * t; return out.sub(p).normalize(); }
+  // what a shot costs; short of breath it is a weak one
+  function spend(cost, I) { if (P.st >= 4) { P.st = Math.max(0, P.st - cost); P.stDelay = 0.55; return 1; } g.winded(); I.haptic('main', 0.25, 45); return 0.4; }
+  const into = (o, parent) => { if (o.parent !== parent) parent.add(o); };
+
+  // The bow is in the other hand, the string is for the weapon hand: hold trigger or grip at the string (or pinch it), pull,
+  // and let go. The arrow lies on the line between the two fists. Held at full draw for a moment, it is the heavy arrow.
+  KIT.archer.vr = (R, I) => {
+    const B = I.other, H = I.main, V = R.inVR ||= { string: false, cool: 0, full: 0, pull: 0, notch: 0, heavy: false }, on = P.drawn && P.state !== 'dead';
+    into(R.sword, I.rig); R.sword.visible = on; R.aimAt = null; V.cool = Math.max(0, V.cool - I.dt); if (!on) { V.string = false; return; }
+    B.p.addScaledVector(a1.set(0, 0, 1).applyQuaternion(B.q), 0.05); R.sword.position.copy(B.p); qV.copy(B.q); // the arrow lies on top of the fist
+    const near = tV.set(0, nockY(V.pull), 0).applyQuaternion(B.q).add(B.p).distanceTo(H.p), held = H.trigger || H.grip;
+    if (!V.string && held && near < 0.24 && V.cool <= 0) { V.string = true; V.full = V.notch = 0; V.heavy = false; I.haptic('main', 0.4, 30); SHOTS.nock(); }
+    let pull = 0;
+    if (V.string) {
+      dirV.copy(B.p).sub(H.p); const d = dirV.length();
+      if (d > 0.12) { // up along the bow hand's handle, the arrow from fist to fist
+        dirV.divideScalar(d); a1.set(0, 0, 1).applyQuaternion(B.q).addScaledVector(dirV, -a1.dot(dirV)).normalize(); a2.copy(dirV).negate(); qV.setFromRotationMatrix(mA.makeBasis(a3.crossVectors(a2, a1), a2, a1));
+      } else dirV.set(0, -1, 0).applyQuaternion(B.q);
+      pull = clamp((d - BRACE) / PULL, 0, 1); const n = Math.floor(pull * 9);
+      if (n !== V.notch) { if (n > V.notch) { I.haptic('main', 0.12 + 0.3 * pull, 16); if (n % 3 === 0) SHOTS.creak(pull); } V.notch = n; }
+      V.full = pull > 0.9 ? V.full + I.dt : 0; const heavy = V.full > 0.5; if (heavy && !V.heavy) { I.haptic('both', 0.6, 60); SHOTS.set(); } V.heavy = heavy;
+      dirV.transformDirection(I.rig.matrixWorld); posV.copy(B.p).applyMatrix4(I.rig.matrixWorld);
+      const kind = heavy ? 'pierce' : 'arrow', e = pull > 0.2 ? along(posV, dirV, 0.09) : null; R.aimAt = e; // a steady hand's worth of help
+      if (heavy && Math.random() < I.dt * 30) fxAdd.emit(a3.copy(posV).addScaledVector(dirV, 0.34), tV.set(rand(-0.3, 0.3), rand(-0.1, 0.5), rand(-0.3, 0.3)), [1, 0.8, 0.45], rand(0.015, 0.03), 0.25, 0, 1);
+      if (!held) {
+        V.string = false;
+        if (pull > 0.22) {
+          const from = posV.clone().addScaledVector(dirV, 0.3), S = heavy ? KIT.archer.swings.power : { shot: 'arrow', dmg: 0.95 * lerp(0.45, 1, pull) }, k = spend(heavy ? 12 : 7, I);
+          send(S, from, e ? lead2(e, from, kind, dirV.clone()) : dirV.clone(), k, heavy ? 1 : lerp(0.55, 1, pull)); V.cool = 0.4; V.twang = 0.35; I.haptic('other', heavy ? 0.9 : 0.5, heavy ? 90 : 45);
+        }
+        pull = 0; V.heavy = false;
+      }
+    }
+    V.twang = Math.max(0, (V.twang || 0) - I.dt); V.pull = V.string ? pull : 0.05 * Math.exp(-(0.35 - V.twang) * 18) * Math.cos(V.twang * 130) * (V.twang > 0);
+    R.sword.quaternion.copy(V.string || !V.q ? qV : qV.slerpQuaternions(V.q, qV.clone(), 1 - Math.exp(-25 * I.dt))); (V.q ||= new Q4()).copy(R.sword.quaternion);
+    R.nock.position.set(0, nockY(V.pull), 0); R.arrow.visible = V.cool < 0.12;
+  };
+  // The staff is in the weapon hand, the crystal past the thumb. A press of the trigger sends a bolt where he points, held
+  // and let go a fireball, the grip three shards; a flick of the staff sends a bolt to where he looks, with bare hands too.
+  // The raised free hand holds up the ward.
+  KIT.wizard.vr = (R, I) => {
+    const H = I.main, A = I.other, V = R.inVR ||= { cool: 0, held: 0, was: new V3(), fast: 0, grip: false, tip: new V3(), ready: false }, on = P.drawn && P.state !== 'dead';
+    into(R.sword, I.rig); into(R.ward, I.rig); R.sword.visible = on; R.aimAt = null; V.cool = Math.max(0, V.cool - I.dt);
+    if (on) { R.sword.position.copy(H.p); R.sword.quaternion.copy(H.q); }
+    R.sword.updateWorldMatrix(true, false); R.swordTip.updateWorldMatrix(false, false); const tip = posV.setFromMatrixPosition(R.swordTip.matrixWorld);
+    const local = V.tip.copy(tip); I.rig.worldToLocal(local); const speed = V.ready && I.dt > 0 ? local.distanceTo(V.was) / I.dt : 0; V.was.copy(local); V.ready = on;
+    const cast2 = (S, o, d, cone, cost) => { const kind = S.shot === 'shards' ? 'shard' : S.shot, e = along(o, d, cone), to = e ? lead2(e, tip, kind, new V3()) : o.clone().addScaledVector(d, 14).sub(tip).normalize(); send(S, tip.clone(), to, spend(cost, I)); V.cool = S.heavy ? 0.7 : 0.36; V.fast = 0; I.haptic('main', S.heavy ? 0.95 : 0.5, S.heavy ? 120 : 50); };
+    const S = KIT.wizard.swings;
+    if (on && !I.busy) {
+      R.aimAt = along(I.ray.o, I.ray.d, 0.16);
+      if (H.trigger && !I.tracked) { if (V.cool <= 0 || V.held > 0) { const was = V.held; V.held += I.dt; if (was < 0.7 && V.held >= 0.7) { I.haptic('main', 0.8, 90); SHOTS.set(); } } }
+      else if (V.held > 0) { if (V.held >= 0.7) cast2(S.fireball, I.ray.o, I.ray.d, 0.16, 14); else cast2(S.bolt, I.ray.o, I.ray.d, 0.16, 7); V.held = 0; }
+      if (H.grip && !V.grip && V.cool <= 0 && !V.held && !I.tracked) cast2(S.fanL, I.ray.o, I.ray.d, 0.2, 9); V.grip = H.grip;
+      if (!V.held && V.cool <= 0) { if (speed > 3.4 && speed < 40) V.fast = Math.max(V.fast, speed); else if (V.fast && speed < V.fast * 0.7) cast2(S.bolt, I.head, I.look, 0.42, 7); } // at the end of the flick
+    } else { V.held = V.fast = 0; }
+    const charge = smooth(V.held / 0.7); R.halo.scale.setScalar(0.34 + 0.025 * Math.sin(g.time() * 2.3) + 0.6 * charge);
+    if (V.held > 0.15 && Math.random() < I.dt * 60) { tV.set(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(rand(0.15, 0.35)); fxAdd.emit(a3.copy(tip).add(tV), tV.multiplyScalar(-4), [1, 0.5, 0.16], rand(0.02, 0.04), 0.25, 0, 0, 0, 1); }
+    // the ward stands a little beyond the raised hand, square to the line from his eyes
+    const head = a2.copy(I.head); I.rig.worldToLocal(head); const out = dirV.copy(A.p).sub(head), flat = Math.hypot(out.x, out.z), look = a4.copy(I.look).transformDirection(mB.copy(I.rig.matrixWorld).invert());
+    const up = on && !I.busy && !I.aiming && A.seen && out.y > -0.42 && flat > 0.24 && (out.x * look.x + out.z * look.z) / (flat * (Math.hypot(look.x, look.z) || 1)) > 0.35;
+    const was = wardT; wardT = clamp(wardT + (up ? I.dt / 0.14 : -I.dt / 0.18), 0, 1); if (!was && wardT) I.haptic('other', 0.3, 40); R.warding = wardT > 0.6; R.ward.visible = wardT > 0.01;
+    if (R.ward.visible) { out.y *= 0.4; out.normalize(); R.ward.position.copy(A.p).addScaledVector(out, 0.2); R.ward.quaternion.setFromUnitVectors(tV.set(0, 0, 1), out).multiply(qV.setFromAxisAngle(tV, g.time() * 0.5)); R.ward.scale.setScalar(Math.max(0.01, smooth(wardT) * 0.62)); }
+  };
+  // back to flat: what the headset hung in the hands returns to the fighter
+  function leaveVR(R) { R.inVR = null; R.warding = false; R.aimAt = null; R.sword.visible = true; if (R.ward) { R.root.add(R.ward); R.ward.position.set(0.02, 1.16, 0.72); R.ward.quaternion.identity(); R.ward.visible = false; wardT = 0; } }
+
   function update(dt) {
     for (let i = shots.length - 1; i >= 0; i--) { const s = shots[i], n = Math.max(1, Math.ceil(dt / 0.017)); let end = null; for (let k = 0; k < n && !end; k++) end = step(s, dt / n); if (end) { shots.splice(i, 1); if (end === 'gone') put(s); } }
     for (let i = stuck.length - 1; i >= 0; i--) if ((stuck[i].t -= dt) <= 0) put(stuck.splice(i, 1)[0].s);
@@ -439,5 +530,5 @@ export function createCast(g) {
     const C = list[id], build = C.build; C.ready = false; C.build = () => (templates[id] ? build() : g.standIn());
     C.load = () => (C.loading ||= load(id).catch(e => { console.warn(`${id} failed to load`, e); C.loading = null; throw e; }).then(() => { C.ready = true; }));
   }
-  return { list, loose, update, clear, shots, mark };
+  return { list, loose, update, clear, shots, mark, leaveVR };
 }

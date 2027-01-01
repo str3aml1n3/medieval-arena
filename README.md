@@ -27,7 +27,7 @@ Everything else is generated at runtime with [three.js](https://threejs.org): th
 - **Directional swings:** hold A or D while attacking.
 - **Parry:** hold right mouse (Classic) or K / action + S (Gothic). He takes the blow on his shield, which costs much less stamina than the bare blade. Stops pecks and staggers the beast. The charge drains a lot of stamina and can break your guard.
 - **Jump / step back:** Space jumps; locked on, it steps back instead, with brief invulnerability, and can cancel your swing recovery.
-- **Three fighters:** choose on the title screen; the choice is remembered, and in co-op everybody picks their own. The same keys, chain and timing work for all three. In VR you always fight as the swordsman for now.
+- **Three fighters:** choose on the title screen; the choice is remembered, and in co-op everybody picks their own. The same keys, chain and timing work for all three. All three can be played in VR.
   - **Swordsman:** sword and shield, 100 health.
   - **Archer:** 85 health. Two quick arrows, then a heavy one that pierces up to three beasts. A / D shoots while slipping to that side. Parrying with the bow costs half as much stamina again.
   - **Wizard:** 75 health. Two bolts that bend towards their target, then a fireball that burns everything around it. A / D throws three shards in a fan. His guard is a glowing ward.
@@ -98,6 +98,10 @@ In both:
 **Held sideways**, touch controls appear: a joystick under your left thumb and a look-pad for your right (drag to look, flick to switch beast), plus STRIKE, PARRY, STEP, DRAW, LOCK and pause buttons. The game goes full screen when you enter the arena. Resolution adapts to the frame rate on every device, so slower phones and laptops stay smooth.
 
 **In VR (Oculus Quest 2 / WebXR):** open the page in the Meta Quest Browser and press **Enter VR** on the title or pause screen (supports both Touch controllers and optical hand tracking). Swing the sword hand physically to slash — fast swings land heavy blows, back cuts stagger and deal bonus damage, the shield on your other hand blocks whatever it faces, and raising the blade in front of you parries incoming pecks and charges. Move with the off-hand thumbstick (click to run), hold the off-hand trigger or pinch to aim a parabolic teleport arc and release to teleport, and use the dominant stick to snap or smooth turn (or push forward to teleport in *Stick + Teleport* mode). Press **X** / **B** for the 3D VR pause and settings menu (to switch between *Stick + Teleport*, *Thumbstick only*, *Teleport only*, turning mode, and sword hand), **Y** to draw or sheathe, and **A** or off-hand grip to step back or get up.
+
+- **Archer in VR:** the bow is in the hand that doesn't hold the sword. Bring your weapon hand to the string, hold the trigger or grip (or pinch), pull back and let go. The arrow flies along the line between your two fists. A longer pull hits harder, and holding a full draw for half a second makes it a heavy arrow (both hands buzz). Hold the bow up in front of you to parry.
+- **Wizard in VR:** point and press the trigger for a bolt, hold it until it buzzes and let go for a fireball, press the grip for three shards, or flick the staff to throw a bolt where you look. Hold your free hand up in front of you and the ward blocks whatever it faces.
+- **Changing fighter or hands:** the VR menu (X or B) has both. With bare hands, the archer teleports by pinching with the weapon hand away from the string.
 
 Click the game to capture the mouse for turning and camera pitch; pull the mouse up past level to drop the camera low and look up into the sky. The mouse wheel zooms.
 
