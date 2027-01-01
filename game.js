@@ -5107,7 +5107,8 @@ const vr = unseeded(() => {
   const swordPivot = new THREE.Group(); swordMount.add(swordPivot);
 
   // Controller sword angle: both hero.glb and primitive hero have blade along +Z, cutting edges along ±X, flat along ±Y.
-  const ALPHA = 0.65;
+  // Align blade closely with the hilt/controller handle (+Y) with a natural ~24° forward handshake cant toward -Z.
+  const ALPHA = 1.15;
   const ctrlSwordQuat = new THREE.Quaternion().setFromRotationMatrix(
     new THREE.Matrix4().makeBasis(
       new V3(0, Math.cos(ALPHA), Math.sin(ALPHA)),
@@ -5115,7 +5116,7 @@ const vr = unseeded(() => {
       new V3(0, Math.sin(ALPHA), -Math.cos(ALPHA))
     )
   );
-  const ctrlSwordPos = new V3(0, -0.02, 0.02);
+  const ctrlSwordPos = new V3(0, -0.01, 0);
 
   // Procedural medieval materials reused across gauntlets and tracked hands
   const mSteel = std(0xb4bcc6, 0.5, 0.9, { roughnessMap: metalRough, envMapIntensity: 0.65 });
@@ -5359,16 +5360,16 @@ const vr = unseeded(() => {
   // Compute palm-anchored sword pose from WebXR hand joints (rig-local coordinates)
   function computeHandSwordPose(joints, isRight, outPos, outQuat) {
     const wrist = jointPos(joints?.['wrist'], jW);
-    const idx = jointPos(joints?.['index-finger-metacarpal'], jI);
-    const mid = jointPos(joints?.['middle-finger-metacarpal'], jM);
-    const pnk = jointPos(joints?.['pinky-finger-metacarpal'], jP);
+    const idx = jointPos(joints?.['index-finger-phalanx-proximal'] || joints?.['index-finger-metacarpal'], jI);
+    const mid = jointPos(joints?.['middle-finger-phalanx-proximal'] || joints?.['middle-finger-metacarpal'], jM);
+    const pnk = jointPos(joints?.['pinky-finger-phalanx-proximal'] || joints?.['pinky-finger-metacarpal'], jP);
     if (!wrist || !idx || !mid || !pnk) return false;
-    outPos.lerpVectors(wrist, mid, 0.58);
-    vA.subVectors(mid, wrist).normalize(); // vFwd
-    vB.subVectors(idx, pnk).normalize();   // vAcross (pinky -> index)
-    vC.copy(vA).multiplyScalar(0.82).addScaledVector(vB, 0.57).normalize(); // zAxis (blade +Z)
-    vD.crossVectors(vA, vB).normalize();   // palmNormal
+    vA.subVectors(mid, wrist).normalize(); // vFwd (wrist -> knuckle)
+    vB.subVectors(idx, pnk).normalize();   // vAcross (pinky -> index, hilt axis)
+    vC.copy(vA).multiplyScalar(Math.cos(ALPHA)).addScaledVector(vB, Math.sin(ALPHA)).normalize(); // zAxis (blade +Z)
+    vD.crossVectors(vA, vB).normalize();   // back-of-hand normal
     if (!isRight) vD.negate();
+    outPos.lerpVectors(wrist, mid, 0.72).addScaledVector(vD, -0.022);
     rayTmp.copy(vD).addScaledVector(vC, -vD.dot(vC)).normalize(); // yAxis (blade flat)
     vF.crossVectors(rayTmp, vC).normalize(); // xAxis (cutting edge)
     tmpM.makeBasis(vF, rayTmp, vC);
