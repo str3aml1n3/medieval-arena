@@ -32,6 +32,9 @@ Everything else is generated at runtime with [three.js](https://threejs.org): th
 - **The club ogre** is slow to turn and hard to stagger: light cuts only stop him when enough land close together. He has three attacks. The *overhead slam* shakes the ground around the club's head: step aside or jump as it falls, then cut him while the club is stuck (those blows bite a quarter deeper). The *sweep* covers everything in front of him, but is light enough to parry cheaply. From a distance he roars and *charges belly first*. The slam and the charge knock you flat.
 - **Rounds:** odd rounds bring a pack of plain Thornbeaks, one more each time (one, two, three, then four); even rounds bring a single harder foe alone: an Ashen Thornbeak in round two, the club ogre in round four and every fourth round after, a Bloodcrest Thornbeak in round six and every fourth after, each stronger than the last. Each kind has its own size: the plain Thornbeak is chest-high to the hero, the lean, long-legged Ashen one about shoulder-high, and the heavy-set Bloodcrest stands a head taller than him; no two birds in a pack are quite the same size.
 
+## Play together
+Up to four fighters can share the arena, each on their own computer, phone or headset. Press **Play together** on the title screen and **Open a room**, then give your friends the five-letter code or the invite link. They can join before the fight or in the middle of it. The beasts get tougher with every companion and choose whom they go for; whoever falls gets up again once the others win the round. The player who opened the room hosts the fight, so it ends when they leave. To play in VR, join on the page first and then press **Enter VR**.
+
 ## Controls
 There are two desktop schemes; switch between them under Controls, on the title screen or in the pause menu. Each keeps its own lock-on choice.
 
