@@ -5,7 +5,8 @@ Comes in the game's hand frame: wrist at 0, +Y up the forearm, +Z the thumb's si
 import numpy as np
 from person import Person
 
-MACRO = {'archer': {'macrodetails/caucasian-male-young': 1.0, 'macrodetails/universal-male-young-averagemuscle-averageweight': .6, 'macrodetails/universal-male-young-maxmuscle-averageweight': .4}, 'wizard': {'macrodetails/caucasian-male-old': 1.0, 'macrodetails/universal-male-old-averagemuscle-averageweight': .5, 'macrodetails/universal-male-old-averagemuscle-minweight': .5}}
+MACRO = {'archer': {'macrodetails/caucasian-male-young': 1.0, 'macrodetails/universal-male-young-averagemuscle-averageweight': .6, 'macrodetails/universal-male-young-maxmuscle-averageweight': .4}, 'wizard': {'macrodetails/caucasian-male-old': 1.0, 'macrodetails/universal-male-old-averagemuscle-averageweight': .5, 'macrodetails/universal-male-old-averagemuscle-minweight': .5},
+         'elf': {'macrodetails/caucasian-female-young': 1.0, 'macrodetails/universal-female-young-averagemuscle-averageweight': 1.0}}
 unit = lambda a: a / np.linalg.norm(a)
 
 
@@ -16,8 +17,8 @@ def spin(axis, a):
 GRIP, ROUND = np.array([-.031, -.075]), .0155                        # the handle's middle (x, y) and how thick it is
 
 
-def hand(who, scale=1.0, flesh=.0095):
-    """-> points, quads (the right hand is its mirror image)"""
+def hand(who, scale=1.0, flesh=.0095, bones_only=False):
+    """-> points, quads (the right hand is its mirror image); or where each bone runs, bent: name -> start, end"""
     from scipy.optimize import least_squares
     p = Person(MACRO[who]); W = p.weights(); v = p.v; body = p.faces('body'); bones = [b for b in W if b.endswith('.L') and b.startswith(('finger', 'metacarpal', 'wrist'))]; w = np.zeros((len(v), len(bones)))
     for k, b in enumerate(bones): w[W[b][0], k] = W[b][1]
@@ -42,4 +43,5 @@ def hand(who, scale=1.0, flesh=.0095):
     ax = [[(0, 1, 0), (0, 0, 1), (1, 0, 0)], [(0, .2, 1)], [(0, .2, 1)]]; Q = lambda a: chain(1, ax, [a[:3], a[3:4], a[4:]]); aim = np.array([[-.052, -.046, .038], [-.060, -.066, .030], [-.056, -.083, .024]])   # round the other way, over the first finger
     a = least_squares(lambda a: np.r_[((spots(1, Q(a))[[2, 3, 5]] - aim) * 100).ravel(), (a - [0, 0, 0, 20, 30]) * .006], [0, 0, 0, 20, 30], bounds=([-60, -60, -60, -10, 0], [60, 60, 60, 60, 70])).x
     for k, A in enumerate(Q(a)): T[f'finger1-{k + 1}.L'] = A
+    if bones_only: return {b: ((T[b] @ np.r_[head[b], 1])[:3], (T[b] @ np.r_[tail[b], 1])[:3]) for b in bones}
     X = np.stack([T[b] for b in bones] + [np.eye(4)]); return np.einsum('nb,bij,nj->ni', w, X, np.c_[V, np.ones(len(V))])[:, :3], q

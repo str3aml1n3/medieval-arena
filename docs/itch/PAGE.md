@@ -66,7 +66,7 @@ A Thornbeak, a thorn-backed flightless bird-beast, has been driven into the aren
 - Rhythm combos of up to six strikes: chops, cross-cuts, a spinning turn-around strike, a weaving double cut and a heavy overhead
 - Parries that stagger, step-backs with i-frames, lock-on, and deeper cuts from behind
 - Beasts that read your wind-up, circle, peck, screech and charge
-- Rounds that alternate packs of Thornbeaks with lone, harder birds: the Ashen and the Bloodcrest
+- Twelve rounds of mixed foes: three kinds of Thornbeak, goblin packs, shield-bearing skeletons, a cave elf who steps out of the shadows, floating orbs whose bolts you can parry back, and a club ogre. Win them all, then fight on without end
 - Time of day follows your clock: dawn, burning evenings, moonlit nights by torchlight
 - Changing weather: showers soak the sand, stone and timber, and the barrier strikes more often
 - An original dark orchestral score in D minor, with a driving combat theme

@@ -6,6 +6,7 @@ import { LITE, easyTextures, envCube, SunShadow, SkyCubes, buildWorld, loadLods,
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BUILD } from './version.js';
 import { createNet } from './net.js';
+import { createFoes } from './foes.js';
 import { createCast } from './characters.js';
 import { loadArms, Arm } from './vr-arms.js';
 import { makeUi, fontsReady, SIZE as UI_SIZE } from './vr-ui.js';
@@ -3546,10 +3547,9 @@ class Beast {
   takeHit(dmg, dir, heavy, flank = false) {
     if (this.dead) return;
     this.hp -= dmg; this.flash = 0.12;
-    const hp = this.pos.clone().add(new V3(0, 1.25 * this.s, 0)).addScaledVector(dir, -0.5 * this.s);
+    const hp = this.pos.clone().add(new V3(0, this.mid ?? 1.25 * this.s, 0)).addScaledVector(dir, this.mid ? -0.6 * this.radius : -0.5 * this.s);
     popText(hp, String(dmg), heavy ? 'crit' : '');
-    bloodBurst(hp, dir, heavy ? 34 : 20);
-    feathers(hp, heavy ? 6 : 3, [this.pal.plume >> 16 & 255, this.pal.plume >> 8 & 255, this.pal.plume & 255].map(v => v / 255 * 0.6));
+    this.bleed(hp, dir, heavy);
     const kill = this.hp <= 0, power = kill ? 1.7 : heavy ? 1.3 : flank ? 1 : 0.6; // the weight of the blow drives everything below
     hitStop = Math.max(hitStop, kill ? 0.17 : heavy ? 0.14 : flank ? 0.1 : 0.07); shake = Math.max(shake, heavy || kill ? 0.55 : 0.3); SFX.hit(heavy);
     impact(hp, dir, power); squash(this, 0.08 + 0.08 * power); this.hitDir = dir.clone(); cameraPunch(dir, power);
@@ -3558,13 +3558,16 @@ class Beast {
     this.hitChain = time - this.lastHit < 1.7 ? this.hitChain + 1 : 1; this.lastHit = time;
     if (this.state === 'lunge' && !heavy && !flank) return; // hyper-armour mid-charge, except against a cut from behind
     if (this.hitChain >= 3 && !heavy && !flank && Math.random() < 0.5 * this.aggr) { // breaks the combo with a leap back
-      this.setState('hop'); this.iframes = 0.4; this.vel.copy(dir).multiplyScalar(7.5); SFX.squawk(this.pitch * 1.1, this.pan());
+      this.setState('hop'); this.iframes = 0.4; this.vel.copy(dir).multiplyScalar(7.5); this.cry('dodge');
       dust(this.pos, 8, 0.6, 1.4); return;
     }
     this.setState('stagger'); this.stagDur = heavy ? 0.6 : flank ? 0.5 : 0.34; this.stagRoll = rand(-0.25, 0.25);
     this.vel.addScaledVector(dir, heavy ? 5.5 : 2.6);
-    if (Math.random() < 0.55) SFX.squawk(this.pitch, this.pan());
+    if (Math.random() < 0.55) this.cry('hurt');
   }
+  // what a wound throws up, and its voice: 'hurt', 'dodge' or 'die' (each kind of enemy has its own)
+  bleed(at, dir, heavy) { bloodBurst(at, dir, heavy ? 34 : 20); feathers(at, heavy ? 6 : 3, [this.pal.plume >> 16 & 255, this.pal.plume >> 8 & 255, this.pal.plume & 255].map(v => v / 255 * 0.6)); }
+  cry(why) { if (why === 'die') SFX.screech(this.pitch * 0.8, this.pan()); else SFX.squawk(this.pitch * (why === 'dodge' ? 1.1 : 1), this.pan()); }
   onBlocked(heavy) {
     if (heavy) { this.setState('lungeRec'); this.vel.multiplyScalar(-0.3); }
     else { this.setState('stagger'); this.stagDur = 0.42; this.stagRoll = rand(-0.2, 0.2); this.vel.copy(this.forward()).multiplyScalar(-2.5); }
@@ -3572,7 +3575,7 @@ class Beast {
   die(dir) {
     this.dead = true; this.hp = 0; this.setState('dead'); this.vel.copy(dir).multiplyScalar(4);
     this.dieRoll = Math.random() < 0.5 ? 1.4 : -1.4;
-    SFX.screech(this.pitch * 0.8, this.pan()); slowMo = 0.9;
+    this.cry('die'); slowMo = 0.9;
     onBeastDeath();
   }
   decide(dist) {
@@ -3766,18 +3769,19 @@ class Beast {
     if (this.flash > 0 && this.hitDir) R.root.position.addScaledVector(this.hitDir, Math.sin(realT * 95) * 0.04 * this.flash / 0.12); // shudders while hit stop holds it
     R.root.rotation.y = this.yaw;
     // the poses turn the legs without minding where the feet end up: a peck drove them up to 20 cm into the ground. Lift
-    // the bird until its lowest toe or heel stands on it (never lower it: a stride and a leap have air under them)
+    // the bird until its lowest toe or heel stands on it (never lower it: a stride and a leap have air under them; the
+    // fighters in foes.js always have a foot on the ground, unless they say they are in the air)
     if (R.sole && st !== 'dead') {
-      const g0 = R.root.position.y; let low = 0;
+      const g0 = R.root.position.y; let low = R.plant && !this._air ? 1 : 0;
       for (const a of [R.lAn, R.rAn]) { a.updateWorldMatrix(true, false); for (const q of R.sole) low = Math.min(low, tmpSole.copy(q).applyMatrix4(a.matrixWorld).y - g0); }
       R.root.position.y -= low;
     }
     if (st === 'dead') {
       const fall = toppled(this.deadT, FALL_T); // onto its side
-      if (R.onBack) R.root.rotation.set(-1.4 * fall, this.yaw, 0, 'YXZ'); else R.root.rotation.z = this.dieRoll * fall;
+      if (R.crumple) { /* he folds up where he stands, in his own animate() */ } else if (R.onBack) R.root.rotation.set(-1.4 * fall, this.yaw, 0, 'YXZ'); else R.root.rotation.z = this.dieRoll * fall;
       // the fallen sink into the arena floor at the end of the breather, instead of blinking out at the next gong
-      const sink = game.state === 'between' ? clamp(1 - game.betweenT / 1.5, 0, 1) : 0;
-      R.root.position.y = groundH(this.pos.x, this.pos.z) + ((R.lie || 0.55) * Math.sin(1.4 * fall) / Math.sin(1.4) - 1.6 * sink * sink) * this.s;
+      const sink = game.state === 'won' ? 1 : game.state === 'between' ? clamp(1 - game.betweenT / 1.5, 0, 1) : 0;
+      R.root.position.y = groundH(this.pos.x, this.pos.z) + ((R.crumple ? 0 : R.lie || 0.55) * Math.sin(1.4 * fall) / Math.sin(1.4) - 1.6 * sink * sink) * this.s;
     }
     const f = this.flash > 0 ? this.flash / 0.12 * (R.flash || 1) : 0;
     // focus highlight (as in medieval-sim): the locked beast glows a soft, breathing gold; the one you'd lock next, fainter
@@ -4027,7 +4031,9 @@ class Ogre extends Beast {
 
 // The kinds of enemy a round can bring. They are made with spawnEnemy(type, ...numbers or strings), which in co-op also
 // makes them on everybody else's screen.
-const ENEMIES = { thornbeak: Beast, ogre: Ogre };
+const foes = createFoes({ Beast, scene, P, beasts, obstacles, ARENA_R, PRESSING, pack: PACK_ATTACKERS, palette: PALETTES[0], keepOut, fxAdd, fxDust, fxNorm, net, nz, tn, voice, groundH, SFX, std, rimHighlight, mirrored, skinGeometry, popText, sparks, impact, dust, bloodBurst, addPool, Marks, squash,
+  hitPlayer: (...a) => hitPlayer(...a), eachPlayer: fn => net.eachPlayer(fn), time: () => time, xr: () => xrActive, ready: t => renderer.initTexture(t), jolt: o => { hitStop = Math.max(hitStop, o.hit); shake = Math.max(shake, o.shake); } });
+const ENEMIES = { thornbeak: Beast, ogre: Ogre, ...foes.classes };
 function spawnEnemy(type, ...args) { const e = net.spawn(type, args, () => new ENEMIES[type](...args)); beasts.push(e); return e; }
 // For a blow that can catch several people: runs fn once for every living player, with P standing for him.
 const eachPlayer = fn => net.eachPlayer(fn);
@@ -4122,7 +4128,7 @@ function hitPlayer(e, dmg, heavy) {
   trail.samples.length = 0; hero.bladeMat.emissive.setRGB(0, 0, 0);
   // a charge that lands clean knocks him flat on his back (Gothic's knock-down): he lies there until he gets up
   // (Space, attack or W after a moment, or on his own), untouchable while he is down and for a moment after
-  if ((e.state === 'lunge' || e.state === 'rush') && !guardBroken) {
+  if ((e.state === 'lunge' || e.state === 'rush') && e.topples !== false && !e.afar && !guardBroken) {
     P.state = 'down'; P.t = 0; P.iframes = 0.5; P.vel.copy(dir).multiplyScalar(6.5); SFX.knockdown(); dust(P.pos, 10, 0.6, 1.2);
     return true;
   }
@@ -4146,7 +4152,7 @@ function checkPlayerHits() {
     const bf = e.forward(), flank = -(bf.x * dx + bf.z * dz) / Math.max(d, 1e-3) < -0.35;
     const dmg = Math.round(17 * P.swing.dmg * (1 + P.step * 0.12) * (flank ? 1.35 : 1) * rand(0.92, 1.08));
     P.combo++; P.comboT = 2.2;
-    if (flank) popText(e.pos.clone().add(new V3(0, 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
+    if (flank) popText(e.pos.clone().add(new V3(0, e.tall ?? 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
     e.takeHit(dmg, new V3(dx, 0, dz).normalize(), heavy, flank);
   }
 }
@@ -4551,7 +4557,7 @@ function showMsg(text, sub = '', dur = 2.2) {
 }
 // the messages run on the game's clock: pausing holds them, and a restart leaves none behind
 function updateMsg(rdt) {
-  if (game.victoryT > 0 && (game.victoryT -= rdt) <= 0 && game.state === 'between') showMsg('VICTORY', 'catch your breath', 3);
+  if (game.victoryT > 0 && (game.victoryT -= rdt) <= 0 && game.state === 'between') game.round === LAST_ROUND ? showMsg('THE ARENA IS YOURS', net.on ? 'but the gate is rising again' : 'all twelve rounds are won', 5) : showMsg('VICTORY', 'catch your breath', 3);
   if (game.msgT > 0 && (game.msgT -= rdt) <= 0) { $('msg').style.opacity = 0; $('sub').style.opacity = 0; }
 }
 function clearRound(n) {
@@ -4560,21 +4566,38 @@ function clearRound(n) {
   beasts.length = 0; lockTarget = null; // a restart clears living birds away: don't stay locked on to one that is gone
   $('round').textContent = 'ROUND ' + toRoman(n);
 }
+// The rounds. Each new kind of enemy is met alone or with an easy companion first and comes back later in company; rounds six
+// and twelve are the ogre's. Foes: [type, level, seconds after the one before, kind of Thornbeak]. Level 1 is the plain
+// strength, each level adds health and bite. At most four at once: more than that nobody can read, and a headset can't draw.
+// After the last round the arena is won; whoever fights on meets endlessRound(), which keeps getting harder.
+const ROUNDS = [
+  { says: 'a Thornbeak enters the stockade', foes: [['thornbeak', 1, 0, 0]] },
+  { says: 'two goblins slip through the gate', foes: [['goblin', 1], ['goblin', 1, 2.4]] },
+  { says: 'a skeleton warrior raises its shield', foes: [['skeleton', 1]] },
+  { says: 'a blue orb drifts in above the goblins', foes: [['orb', 1], ['goblin', 2, 2], ['goblin', 2, 2]] },
+  { says: 'the Ashen Thornbeak brings its brood', foes: [['thornbeak', 4, 0, 1], ['thornbeak', 2, 5, 0]] },
+  { says: 'a club ogre stomps into the stockade', foes: [['ogre', 1]] },
+  { says: 'a cave elf steps out of the shadows', foes: [['elf', 2]] },
+  { says: 'the dead march under a blue light', foes: [['skeleton', 2], ['skeleton', 2, 2.5], ['orb', 3, 3]] },
+  { says: 'a goblin raid, and an elf to lead it', foes: [['goblin', 3], ['goblin', 3, 1.2], ['goblin', 3, 1.2], ['elf', 2, 7]] },
+  { says: 'the Bloodcrest comes, and the orbs with it', foes: [['thornbeak', 5, 0, 2], ['orb', 2, 5], ['orb', 2, 3]] },
+  { says: 'two cave elves and their dead guard', foes: [['skeleton', 4], ['elf', 3, 2], ['elf', 3, 9]] },
+  { says: 'everything the arena has left', foes: [['ogre', 2], ['orb', 3, 6], ['skeleton', 3, 9], ['elf', 3, 14]] },
+];
+const LAST_ROUND = ROUNDS.length;
+// past the last round: two to four foes drawn by lot, an ogre every fourth time, each round a little stronger
+function endlessRound(n) {
+  const past = n - LAST_ROUND, level = 3 + Math.floor(past * 0.6), pick = a => a[Math.floor(Math.random() * a.length)], foes = past % 4 === 0 ? [['ogre', 3 + past / 4]] : [];
+  const count = Math.min(4, 3 + Math.floor(past / 4)), bag = ['goblin', 'goblin', 'skeleton', 'skeleton', 'elf', 'orb', 'thornbeak'];
+  while (foes.length < count) { const type = pick(bag); if (foes.filter(f => f[0] === type).length < (type === 'goblin' ? 3 : type === 'elf' || type === 'thornbeak' ? 1 : 2)) foes.push(type === 'thornbeak' ? [type, level + 2, 2.5, 1 + past % 2] : [type, level, type === 'goblin' ? 1.4 : 3]); }
+  return { foes, says: pick(['the gate will not close', 'the crowd wants more', 'still they come', 'no end to them']) };
+}
 function announce(text, sub) { showMsg(text, sub); SFX.gong(); }
 function startRound(n) {
   clearRound(n); net.roundBegins(n);
-  // Rounds alternate: odd rounds bring a pack of plain Thornbeaks, one more each time (1, 2, 3, 4 at most), slowly
-  // getting tougher; even rounds bring a single harder bird, alone: an Ashen Thornbeak in round two, a Bloodcrest from
-  // round four, each stronger than the pack before it; and in rounds four, eight and so on the club ogre.
-  const k = Math.floor(n / 2), lone = n % 2 === 0;
-  const ogre = lone && k % 2 === 0; // every second lone fight (rounds 4, 8, ...) is the ogre's
-  const count = lone ? 1 : Math.min(4, k + 1), kind = lone ? Math.min(PALETTES.length - 1, k) : 0;
-  const level = lone ? n + 1 : 1 + Math.floor(k * 0.75);
-  if (ogre) spawnEnemy('ogre', n / 4, 0, 1.2);
-  else for (let i = 0; i < count; i++) spawnEnemy('thornbeak', level, (i - (count - 1) / 2) * 0.6, 1.2 + i * 2.4, kind);
-  const nm = PALETTES[kind].name.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
-  const says = ogre ? 'a club ogre stomps into the stockade' : count > 1 ? `${count} Thornbeaks enter the stockade` : lone ? `the ${nm} enters the stockade, alone` : 'a Thornbeak enters the stockade';
-  net.roundSays('ROUND ' + toRoman(n), says); announce('ROUND ' + toRoman(n), says);
+  const { foes: list, says } = ROUNDS[n - 1] || endlessRound(n), title = n === LAST_ROUND ? 'THE LAST ROUND' : 'ROUND ' + toRoman(n); let wait = 1.2;
+  list.forEach(([type, level, gap = 1.8, kind], i) => { if (i) wait += gap; const x = (i - (list.length - 1) / 2) * 0.7; kind === undefined ? spawnEnemy(type, level, x, wait) : spawnEnemy(type, level, x, wait, kind); });
+  net.roundSays(title, says); announce(title, says);
 }
 // a guest in someone else's fight: the host's rounds come to him (net.js)
 function followRound(n, fresh) {
@@ -4592,20 +4615,30 @@ function startBreather() {
   // the next gong, so "catch your breath" is something you see
   game.healLeft = Math.min(P.maxHp - P.hp, P.maxHp * 0.45);
   game.victoryT = 0.6;
+  if (game.round === LAST_ROUND) { noteBest(); if (firstRound === 1 && !won) { won = true; try { localStorage.setItem('arena-won', '1'); } catch (e) { /* storage unavailable */ } } game.betweenT = net.on ? 9 : 5.5; } // the arena is won: time to enjoy it
 }
 // co-op: who fell in a round that the others won gets up again in the breather
 function revive() { Object.assign(P, { state: 'getup', t: 0, hp: 1, pain: 0, iframes: 1 }); game.healLeft = P.maxHp * 0.45; }
 // the furthest round ever reached, kept in this browser: the game-over card shows it, and marks a new one
-let bestRound = 0; try { bestRound = +localStorage.getItem('arena-best') || 0; } catch (e) { /* storage unavailable */ }
-const showBest = () => { $('titleBest').textContent = bestRound > 0 ? 'Your best: round ' + toRoman(bestRound) : ''; }; // on the title screen
+let bestRound = 0, won = false; try { bestRound = +localStorage.getItem('arena-best') || 0; won = !!localStorage.getItem('arena-won'); } catch (e) { /* storage unavailable */ }
+const showBest = () => { $('titleBest').textContent = bestRound > 0 ? (won ? 'You have won the arena' + (bestRound > LAST_ROUND ? '. Your best: round ' + toRoman(bestRound) : '') : 'Your best: round ' + toRoman(bestRound) + (bestRound <= LAST_ROUND ? ' of ' + toRoman(LAST_ROUND) : '')) : ''; }; // on the title screen
 showBest();
-const FALLEN_TIPS = ['Watch the eyes: they flare before every strike.', 'Parry the pecks, step back from the charge, then punish the recovery.', 'Wait for the blade to glint before you strike again.', 'Get behind a beast: a cut in the back always staggers it.'];
+function noteBest() { // true if this round is further than ever
+  if (game.round <= bestRound || firstRound !== 1) return false;
+  bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } return true;
+}
+// all rounds won (alone; in company the fight simply goes on): rest on it, or fight on without end
+function arenaWon() {
+  game.state = 'won'; showBest(); SFX.gong();
+  if (xrActive) vr.openMenu('won'); else showOverlay('won');
+}
+function fightOn() { if (game.state !== 'won') return; $('overlay').classList.add('hidden'); startRound(game.round + 1); if (!xrActive) lockPointer(); }
+const FALLEN_TIPS = ['Parry an orb\'s bolt and it flies back at the orb.', 'A skeleton\'s shield stops light cuts from the front. Get round him, or break it with a heavy blow.', 'When the cave elf vanishes, turn round and raise your guard.', 'Goblins are brave in a pack. Put one down first, then the next.', 'Watch the eyes: they flare before every strike.', 'Parry the pecks, step back from the charge, then punish the recovery.', 'Wait for the blade to glint before you strike again.', 'Get behind a beast: a cut in the back always staggers it.'];
 let fallenN = 0;
 function onPlayerDeath() { if (!net.fell()) gameOver(); }
 function gameOver() {
   game.state = 'dead'; game.deadT = 0; // (the thud comes when he hits the ground: fallBack)
-  const prevBest = bestRound, newBest = game.round > prevBest && firstRound === 1;
-  if (newBest) { bestRound = game.round; try { localStorage.setItem('arena-best', String(bestRound)); } catch (e) { /* storage unavailable */ } }
+  const prevBest = bestRound, newBest = noteBest();
   setTimeout(() => {
     if (game.state !== 'dead') return; // in co-op the host may have started again already
     if (xrActive) { vr.openMenu('fallen'); return; }
@@ -4624,7 +4657,7 @@ function resetHero() {
   P.pos.set([0, 1.7, -1.7, 3.4][net.slot], 0, 7); P.vel.set(0, 0, 0); P.yaw = Math.PI; // companions side by side
   hero.root.rotation.x = 0; hero.root.position.y = 0;
   for (const d of [...decals, ...pools]) d.visible = false;
-  cast.clear();
+  cast.clear(); foes.clear();
   Marks.clear(); squash(P, -(P.sq || 0)); punch.off.set(0, 0, 0); punch.vel.set(0, 0, 0); punch.fov = 0;
   if (xrActive) vr.reset();
 }
@@ -4637,15 +4670,15 @@ function quitToTitle() {
   resetHero();
   for (const e of beasts) e.dispose();
   beasts.length = 0; lockTarget = null;
-  P.drawn = false; setSwordInHand(false); setShieldOnArm(false); cast.clear();
+  P.drawn = false; setSwordInHand(false); setShieldOnArm(false); cast.clear(); foes.clear();
   game.state = 'title'; game.round = game.victoryT = game.healLeft = 0; game.msgT = 1e-6; // the next step clears any message
   pressed.clear();
   showOverlay('title');
 }
 function toRoman(n) { const r = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]; let s = ''; for (const [v, c] of r) while (n >= v) { s += c; n -= v; } return s; }
 
-function showOverlay(id) { // 'title', 'party' or 'fallen'
-  for (const k of ['title', 'party', 'fallen']) $(k).classList.toggle('hidden', k !== id);
+function showOverlay(id) { // 'title', 'party', 'fallen' or 'won'
+  for (const k of ['title', 'party', 'fallen', 'won']) $(k).classList.toggle('hidden', k !== id);
   $('overlay').classList.toggle('dead', id === 'fallen');
   $('overlay').classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -4657,7 +4690,7 @@ function begin() {
   resetGame();
   lockPointer();
 }
-$('startBtn').onclick = $('againBtn').onclick = begin;
+$('startBtn').onclick = $('againBtn').onclick = begin; $('onBtn').onclick = fightOn;
 $('partyBtn').onclick = () => { showOverlay('party'); $('partyHost').focus({ preventScroll: true }); };
 
 // ============================================================ pause menu
@@ -5308,7 +5341,7 @@ function updateHUD(dt) {
   if (touch.enabled) { putText(H('bDodge'), currentTarget() ? 'STEP' : 'JUMP'); H('bLock').classList.toggle('lit', lockOn); putText(H('bDraw'), P.drawn ? 'SHEATHE' : 'DRAW'); }
   const lm = H('lockmark'), lt = currentTarget();
   if (lt && game.state !== 'title') {
-    const v = tmpV2.set(lt.pos.x, groundH(lt.pos.x, lt.pos.z) + 2.6 * lt.s, lt.pos.z).project(camera);
+    const v = tmpV2.set(lt.pos.x, groundH(lt.pos.x, lt.pos.z) + (lt.tall ? lt.tall + 0.25 : 2.6 * lt.s), lt.pos.z).project(camera);
     const x = (v.x * 0.5 + 0.5) * innerWidth, y = (-v.y * 0.5 + 0.5) * innerHeight + Math.sin(time * 5) * 3;
     putStyle(lm, 'transform', `translate(${(x - 6).toFixed(1)}px,${(y - 12).toFixed(1)}px) rotate(45deg)`); putStyle(lm, 'opacity', v.z < 1 ? '1' : '0');
   } else putStyle(lm, 'opacity', '0');
@@ -5317,7 +5350,7 @@ function updateHUD(dt) {
   const th = threatEls || (threatEls = [...document.querySelectorAll('.threat')]); let ti = 0;
   if (game.state === 'play' && P.state !== 'dead') for (const e of beasts) {
     if (ti >= th.length || e.dead || !THREAT_STATES.has(e.state)) continue;
-    const v = tmpV2.set(e.pos.x, groundH(e.pos.x, e.pos.z) + 1.2 * e.s, e.pos.z).project(camera);
+    const v = tmpV2.set(e.pos.x, groundH(e.pos.x, e.pos.z) + (e.mid ?? 1.2 * e.s), e.pos.z).project(camera);
     const behind = v.z > 1; if (!behind && Math.abs(v.x) < 0.92 && Math.abs(v.y) < 0.92) continue; // on screen: it's visible already
     let dx = behind ? -v.x : v.x, dy = behind ? -v.y : v.y; if (behind && Math.hypot(dx, dy) < 0.05) dy = -1;
     const k = 0.86 / Math.max(Math.abs(dx), Math.abs(dy)); dx *= k; dy *= k;
@@ -5629,7 +5662,7 @@ function tick(rdt, xrFrame) {
       if (game.healLeft > 0 && P.state !== 'dead' && game.betweenT < 3.6) { // after the last kill's hit-stop and slow-mo
         const h = Math.min(game.healLeft, P.maxHp * 0.45 / 2.6 * rdt); P.hp = Math.min(P.maxHp, P.hp + h); game.healLeft -= h;
       }
-      if (game.betweenT <= 0 && !net.guest) { if (P.state === 'dead') revive(); P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; startRound(game.round + 1); }
+      if (game.betweenT <= 0 && !net.guest) { if (P.state === 'dead') revive(); P.hp = Math.min(P.maxHp, P.hp + (game.healLeft || 0)); game.healLeft = 0; if (game.round === LAST_ROUND && !net.on) arenaWon(); else startRound(game.round + 1); }
     }
   } else {
     applyHero(breathe(atEase(CALM ? 0 : time), CALM ? 0 : time), titleT > 0 ? 6 : 1e4, dt); titleT += dt; // the first frame takes the pose at once
@@ -5646,7 +5679,7 @@ function tick(rdt, xrFrame) {
   updateBanners();
   const fighting = game.state === 'play' && beasts.some(e => !e.dead && e.state !== 'wait');
   Music.setTheme(fighting ? 'fight' : Daylight.st.night > 0.5 ? 'night' : 'day');
-  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt); cast.update(dt);
+  fxAdd.update(dt); fxDust.update(dt); fxNorm.update(dt); Marks.update(); updateContacts(); ArenaBolt.update(dt); trail.update(dt); cast.update(dt); foes.update(dt);
   const friend = xrActive ? null : net.watched(); // fallen, you watch a companion fight on
   if (friend) net.asPlayer(friend, () => updateCamera(rdt)); else if (!xrActive) updateCamera(rdt);
   else vr.updateHUD(rdt);
@@ -6129,7 +6162,10 @@ const vr = unseeded(() => {
   // ---- Interactive 3D Pause & Fallen menu
   function drawMenu() {
     const fallen = state.menuMode === 'fallen';
-    menuButtons = UI.menu(menuCtx, fallen ? {
+    menuButtons = UI.menu(menuCtx, state.menuMode === 'won' ? {
+      title: 'The arena is yours', sub: 'All ' + LAST_ROUND + ' rounds are won', rows: [],
+      main: { id: 'on', label: 'Fight on' }, foot: [{ id: 'restart', label: 'Start again' }, { id: 'exit', label: 'Exit VR' }],
+    } : fallen ? {
       title: 'You have fallen', sub: 'You reached round ' + toRoman(game.round), rows: [],
       main: { id: 'again', label: net.guest ? 'Waiting for the host' : 'Fight again' }, foot: [{ id: 'exit', label: 'Exit VR' }],
     } : {
@@ -6166,7 +6202,7 @@ const vr = unseeded(() => {
   }
 
   function activateMenuBtn(id) {
-    if (id === 'resume') closeMenu();
+    if (id === 'resume') closeMenu(); else if (id === 'on') { closeMenu(); fightOn(); }
     else if (id === 'again' || id === 'restart') { if (net.guest) return; closeMenu(); resetGame(); }
     else if (id === 'move') {
       const order = ['both', 'stick', 'teleport'];
@@ -6405,11 +6441,12 @@ const vr = unseeded(() => {
       e.rig.root.updateMatrixWorld(true);
       const bodyP = e.rig.body.getWorldPosition(vB);
       const headP = e.rig.head.getWorldPosition(vC);
-      const lowP = vD.set(e.pos.x, groundH(e.pos.x, e.pos.z) + 0.65 * e.s, e.pos.z);
+      const [rb, rh, rl, yl] = e.hitR || [0.72, 0.42, 0.52, 0.65]; // body, head and legs, and how high the legs' middle is
+      const lowP = vD.set(e.pos.x, groundH(e.pos.x, e.pos.z) + yl * e.s, e.pos.z);
       const spheres = [
-        { p: bodyP, r: 0.72 * e.s + 0.045, part: 'body' },
-        { p: headP, r: 0.42 * e.s + 0.045, part: 'head' },
-        { p: lowP, r: 0.52 * e.s + 0.045, part: 'low' },
+        { p: bodyP, r: rb * e.s + 0.045, part: 'body' },
+        { p: headP, r: rh * e.s + 0.045, part: 'head' },
+        { p: lowP, r: rl * e.s + 0.045, part: 'low' },
       ];
       let hit = null, hitPart = 'body';
       for (const u of [0.25, 0.5, 0.75, 1.0]) {
@@ -6459,8 +6496,8 @@ const vr = unseeded(() => {
       const speedFactor = clamp(state.swordSpeed / 4.2, 0.7, 1.85);
       const dmg = Math.max(1, Math.round(18 * speedFactor * mult * (heavy ? 1.25 : 1) * (flank ? 1.35 : 1) * (headshot ? 1.2 : 1) * rand(0.92, 1.08)));
       P.combo++; P.comboT = 2.4;
-      if (flank) popText3D(e.pos.clone().add(new V3(0, 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
-      else if (headshot && heavy) popText3D(e.pos.clone().add(new V3(0, 2.0 * e.s, 0)), 'HEADSTRIKE', 'timing');
+      if (flank) popText3D(e.pos.clone().add(new V3(0, e.tall ?? 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
+      else if (headshot && heavy) popText3D(e.pos.clone().add(new V3(0, e.tall ?? 2.0 * e.s, 0)), 'HEADSTRIKE', 'timing');
       e.takeHit(dmg, new V3(dx / d, 0, dz / d), heavy, flank);
       haptic(domHand(), heavy ? 0.95 : 0.45, heavy ? 110 : 55);
     }
@@ -6514,7 +6551,7 @@ const vr = unseeded(() => {
     const tgt = shownFoe();
     if (tgt && game.state !== 'title' && !state.menuOpen) {
       foeBar.visible = true;
-      foeBar.position.set(tgt.pos.x, groundH(tgt.pos.x, tgt.pos.z) + 2.5 * tgt.s, tgt.pos.z);
+      foeBar.position.set(tgt.pos.x, groundH(tgt.pos.x, tgt.pos.z) + (tgt.tall ? tgt.tall + 0.2 : 2.5 * tgt.s), tgt.pos.z);
       const fk = `${tgt.name}|${Math.round(tgt.hp)}|${Math.round(tgt.ghostHp)}|${beasts.filter(e => !e.dead).length}`;
       if (fk !== state.foeKey) { state.foeKey = fk; drawFoeBar(tgt); }
     } else foeBar.visible = false;
@@ -6552,7 +6589,7 @@ const vr = unseeded(() => {
     loadLods(); armsReady(); xrActive = true; lightenVR(true); state.active = true; state.session = session; state.menuOpen = false;
     sortedFor = -1;
     if (paused) { paused = false; $('pause').classList.add('hidden'); }
-    if (game.state === 'title' || game.state === 'dead') { $('overlay').classList.add('hidden'); if (net.guest) resetHero(); else resetGame(); } // a guest waits for the host inside
+    if (game.state === 'title' || game.state === 'dead' || game.state === 'won') { $('overlay').classList.add('hidden'); if (net.guest) resetHero(); else resetGame(); } // a guest waits for the host inside
     P.drawn = true;
     hero.root.visible = false;
     rig.visible = true;
@@ -6596,7 +6633,7 @@ const vr = unseeded(() => {
     camera.aspect = innerWidth / innerHeight; fitFov(); camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio); renderer.setSize(innerWidth, innerHeight);
     sortLayers();
-    if (canPause()) pauseGame(); else if (game.state === 'title') showOverlay(net.on ? 'party' : 'title'); else if (game.state === 'dead') showOverlay('fallen');
+    if (canPause()) pauseGame(); else if (game.state === 'title') showOverlay(net.on ? 'party' : 'title'); else if (game.state === 'dead') showOverlay('fallen'); else if (game.state === 'won') showOverlay('won');
   }
 
   async function enter() {
@@ -6688,9 +6725,9 @@ const vr = unseeded(() => {
 
 // debug hooks (like medieval-sim's): ?auto=1 skips the title screen; window.__game exposes the state, and
 // __game.step(seconds) runs the world in 1/60 s steps without drawing, for quick tests; __freezeAI = true stops the beasts
-window.__game = { net, cast, wearCharacter, chooseCharacter, CHARACTERS, ENEMIES, spawnEnemy, eachPlayer, Beast, Ogre, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
+window.__game = { net, cast, wearCharacter, chooseCharacter, CHARACTERS, ENEMIES, foes, spawnEnemy, eachPlayer, Beast, Ogre, SFX, Marks, impact, punch, cloth, contacts, bolt: ArenaBolt.strike, setShake: v => { shake = v; },
   P, beasts, obstacles, hero, camera, scene, THREE, game, settings, Weather, POSE, vr,
-  startRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
+  startRound, ROUNDS, endlessRound, resetGame, startAttack, hitPlayer, currentTarget, switchTarget, acquireLock, barrierSpawn: barrier.spawn,
   get lockTarget() { return lockTarget; }, get lockOn() { return lockOn; }, set lockOn(v) { lockOn = v; },
   press(code) { pressed.add(code); }, Daylight, adapt: s => adaptResolution(s), get pixelRatio() { return pixelRatio; }, setHour: h => { Daylight.setHour(h); },
   renderer, draw: () => drawFrame(), vrScale, sunShadow, get town() { return town; },
@@ -6719,12 +6756,12 @@ async function preload() {
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
     await fn();
   };
-  let warm, warmOgre;
+  let warm, warmOgre, coolFoes;
   await step('Raising the town', 15, () => { buildTown(); Math.random = realRandom; for (const o of scene.children) if (o.isMesh && o !== sky && o !== barrier.dome && o.visible && !o.material.isShaderMaterial && !o.material.transparent) townParts.add(o); for (const b of banners) townParts.delete(b.m); }); // the world is built: back to real randomness
   await step('Waking the Thornbeak', 25, async () => {
     // the models and textures are most of the wait on a phone: each one that arrives moves the bar (25 to 60 %)
-    THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 18));
-    const ogreLoad = loadOgre(); ogreLoad.catch(() => {}); // reported below
+    THREE.DefaultLoadingManager.onProgress = (url, done, total) => loadTo(25 + 35 * done / Math.max(total, 36));
+    const ogreLoad = loadOgre(), foesLoad = foes.load(); ogreLoad.catch(() => {}); // reported below
     try {
       const [h, tex] = await Promise.all([new GLTFLoader().loadAsync('models/hero.glb'), loadHeroTextures()]);
       heroTemplate = { scene: h.scene, tex };
@@ -6735,10 +6772,11 @@ async function preload() {
     catch (e) { console.warn('thornbeak.glb failed to load, using primitive model', e); }
     try { ogreTemplate = await ogreLoad; for (const t of Object.values(ogreTemplate.N)) renderer.initTexture(t); }
     catch (e) { console.warn('ogre.glb failed to load, using primitive model', e); }
+    await foesLoad;
   });
   await step('Opening the cage', 62, () => {
     warm = new Beast(1, 0, 0); warm.pos.set(0, 0, 0); warm.rig.root.position.set(0, 0, 0);
-    warmOgre = new Ogre(); warmOgre.pos.set(2, 0, 0); warmOgre.rig.root.position.set(2, 0, 0);
+    warmOgre = new Ogre(); warmOgre.pos.set(2, 0, 0); warmOgre.rig.root.position.set(2, 0, 0); coolFoes = foes.warm();
     setSwordInHand(true);
     popText(new V3(0, -50, 0), '', '');
   });
@@ -6757,7 +6795,7 @@ async function preload() {
     try { initAudio(); } catch (e) { console.warn(e); }
   });
   if (LITE) await step('Calling the musicians', 98, async () => { await loadLods(); try { prepareVR(); } catch (e) { console.warn('VR runs without its lighter scene', e); } });
-  warm.dispose(); warmOgre.dispose(); trail.samples.length = 0; setSwordInHand(false);
+  warm.dispose(); warmOgre.dispose(); coolFoes(); trail.samples.length = 0; setSwordInHand(false);
   THREE.DefaultLoadingManager.onProgress = undefined;
   loadTo(100); $('loadStep').textContent = 'Ready';
   $('loading').classList.add('hidden');

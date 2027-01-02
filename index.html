@@ -386,6 +386,15 @@
     </div>
     <div class="acts foot"><button class="btn" id="partyBack">Back</button></div>
   </div>
+  <div class="col hidden" id="won">
+    <div class="head"><h2>The arena is yours</h2>
+    <p class="lead">All twelve rounds are won.</p>
+    <p class="lead">The gate can rise again, for as long as you can stand.</p></div>
+    <div class="acts">
+      <button class="btn main" id="onBtn">Fight on</button>
+      <div class="pair"><button class="btn" data-sheet="game">Settings</button><button class="btn" data-quit>Main menu</button></div>
+    </div>
+  </div>
   <div class="col hidden" id="fallen">
     <div class="head"><h2>You have fallen</h2>
     <p class="lead" id="fallenRound"></p>
@@ -517,7 +526,10 @@
     'Parry the pecks, but step back from the charge.',
     'A cut from behind bites deeper, and stops even a charge.',
     'A parried charge drains your stamina and can break your guard.',
-    'Ashen Thornbeaks fight alone. So do the Bloodcrests, and they are worse.',
+    'Parry an orb\u2019s blue bolt and it flies back at the orb.',
+    'A skeleton\u2019s shield stops light cuts. Get round him, or break it with a heavy blow.',
+    'When the cave elf vanishes, turn round.',
+    'Twelve rounds, and the arena is yours.',
     'When the ogre\u2019s club sticks in the ground, hit him.',
     'Knocked down? Nothing can hurt you until you are back on your feet.'];
   let n = Math.floor(Math.random() * tips.length);

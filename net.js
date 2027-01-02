@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 
 const V3 = THREE.Vector3, Q4 = THREE.Quaternion;
-const PROTOCOL = 1, MAX_PLAYERS = 4, RATE = 30, PREFIX = 'medieval-arena-', LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const PROTOCOL = 2, MAX_PLAYERS = 4, RATE = 30, PREFIX = 'medieval-arena-', LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const PARTY_COLORS = ['#f0d08a', '#8fc7ff', '#a8e08a', '#f0a0c8'];
 const r3 = v => Math.round(v * 1e3) / 1e3, num = (v, d = 0) => (Number.isFinite(v) ? v : d);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
@@ -239,7 +239,7 @@ export function createNet() {
     // ---- for the game to call
     // A sight or sound the others should get too: const shoot = net.share('arrow', fn). fn runs here and, with the same
     // arguments (plain JSON), on everybody else's screen; net.remote is true there, so that only the shooter deals damage.
-    share(name, fn) { shared.set(name, fn); return (...args) => { if (mode && !fromAfar) tell({ k: 'fx', n: name, a: args }); return fn(...args); }; },
+    share(name, fn) { shared.set(name, fn); return (...args) => { if (mode && !fromAfar) tell({ k: 'fx', n: name, a: args }); const r = recording; recording = null; try { return fn(...args); } finally { recording = r; } }; },
     note(name, fn, args) { shared.set(name, fn); if (recording && !fromAfar) tell({ k: 'fx', n: name, vec: 1, a: args.map(v => (v?.isVector3 ? arr(v) : typeof v === 'number' ? r3(v) : v)) }); },
     hush() { recording = null; },
     // runs fn with P standing for another player
@@ -262,7 +262,7 @@ export function createNet() {
     // an enemy struck another player: his own game decides whether he parried, dodged or bled
     strikeAlly(e, dmg, heavy) {
       const a = net.victim; if (!a || a.p.iframes > 0 || a.p.state === 'dead') return false;
-      tell({ k: 'strike', to: a.id, e: e.netId, d: dmg, h: !!heavy, s: e.state }); return true;
+      tell({ k: 'strike', to: a.id, e: e.netId, d: dmg, h: !!heavy, s: e.state, f: !!e.afar }); return true;
     },
     spawn(type, args, build) { // host and solo: builds an enemy and tells the others how
       const seed = (Math.random() * 2 ** 32) >>> 0, e = mode ? seeded(seed, build) : build(); if (!mode) return e;
@@ -448,7 +448,7 @@ export function createNet() {
       case 'between': g.startBreather(); break;
       case 'over': if (g.game.state !== 'dead') g.gameOver(); break;
       case 'hit': if (e && nums(ev.v, 3)) e._seen(ev); break;
-      case 'strike': if (e && !(performance.now() - (e._parried || -1e4) < 400)) { const s = e.state; e.state = ev.s; try { g.hitPlayer(e, num(ev.d), !!ev.h); } finally { e.state = s; } } break;
+      case 'strike': if (e && !(performance.now() - (e._parried || -1e4) < 400)) { const s = e.state; e.state = ev.s; e.afar = !!ev.f; try { g.hitPlayer(e, num(ev.d), !!ev.h); } finally { e.state = s; e.afar = false; } } break;
       case 'sfx': if (Object.hasOwn(g.SFX, ev.n)) { const pan = e?.pan?.() ?? 0; g.SFX[ev.n](...(ev.a || []).map(v => (v === '@' ? pan : v === null ? undefined : v))); } break;
       case 'fx': runShared(ev); break;
       case 'news': g.news(String(ev.s).slice(0, 60)); break;
