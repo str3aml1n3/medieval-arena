@@ -5736,12 +5736,13 @@ const vr = unseeded(() => {
   const laserDot = new THREE.Mesh(new THREE.PlaneGeometry(0.052, 0.052), uiMat({ color: 0xfff0c0, map: uiTex(UI.spot()), depthTest: false }));
   laserDot.renderOrder = 1000; laserDot.visible = false; scene.add(laserDot);
 
-  // Wrist HUD (off-hand inner wrist)
-  const wristCv = document.createElement('canvas'); [wristCv.width, wristCv.height] = UI_SIZE.wrist;
-  const wristCtx = wristCv.getContext('2d');
-  const wristTex = uiTex(wristCv);
-  const wristHUD = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), uiMat({ map: wristTex }));
-  wristHUD.visible = false; rig.add(wristHUD);
+  // Health and stamina on the off arm's sleeve (Arm.inlay() in vr-arms.js), and one line of small print that is rarely shown
+  const sleeveCv = document.createElement('canvas'); [sleeveCv.width, sleeveCv.height] = UI_SIZE.sleeve;
+  const sleeveCtx = sleeveCv.getContext('2d'), sleeveTex = uiTex(sleeveCv);
+  const sleeveMat = std(0xffffff, 0.55, 0, { map: sleeveTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const noteCv = document.createElement('canvas'); [noteCv.width, noteCv.height] = UI_SIZE.note;
+  const noteTex = uiTex(noteCv), noteMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.025), uiMat({ map: noteTex, opacity: 0 }));
+  noteMesh.visible = false; rig.add(noteMesh);
 
   // Floating beast HP bar sprite
   const foeCv = document.createElement('canvas'); [foeCv.width, foeCv.height] = UI_SIZE.foe;
@@ -5793,7 +5794,7 @@ const vr = unseeded(() => {
   const menuMesh = new THREE.Mesh(new THREE.PlaneGeometry(MENU_W, MENU_W), uiMat({ map: menuTex, depthTest: false }));
   menuMesh.visible = false; menuMesh.renderOrder = 100; scene.add(menuMesh);
   let menuButtons = [], hoveredBtn = null; // the id of the button pointed at
-  fontsReady(() => { state.wristKey = state.foeKey = ''; if (state.menuOpen) drawMenu(); });
+  fontsReady(() => { state.note = state.foeKey = ''; if (state.menuOpen) drawMenu(); });
 
   // Scratch vectors / matrices
   const vA = new V3(), vB = new V3(), vC = new V3(), vD = new V3(), vE = new V3(), vF = new V3();
@@ -5823,7 +5824,7 @@ const vr = unseeded(() => {
     tpAiming: false, tpValid: false, tpPoint: new V3(), tpCd: 0, tpByDom: false, blinkT: 0,
     menuOpen: false, menuMode: 'pause', menuClickPending: null,
     bannerT: 0, bannerDur: 2.2,
-    wristT: 0, wristKey: '', foeKey: '',
+    wristT: 0, wristKey: '', note: '', hintFor: '', hintT: 0, foeKey: '',
     gaitAcc: 0,
   };
 
@@ -6105,18 +6106,7 @@ const vr = unseeded(() => {
     return true;
   }
 
-  // ---- Wrist HUD & floating beast bar & 3D banner & 3D popups
-  function drawWristHUD() {
-    const mv = settings.vrMove === 'stick' ? 'Stick' : settings.vrMove === 'teleport' ? 'Teleport' : 'Stick + teleport';
-    UI.wrist(wristCtx, {
-      round: game.round > 0 ? 'Round ' + toRoman(game.round) : 'Arena',
-      right: settings.perf ? `${vrScale.fps.toFixed(0)} fps · ${Math.round(vrScale.scale * 100)} %` : P.combo >= 2 ? P.combo + '×' : '', small: settings.perf, // (Show frame rate, in the settings)
-      hp: P.hp / P.maxHp, ghost: P.ghostHp / P.maxHp, st: P.st / P.maxSt,
-      note: hero.hint && P.drawn ? hero.hint : mv + ' · ' + (P.drawn ? 'blade drawn' : 'blade put away'),
-    });
-    wristTex.needsUpdate = true;
-  }
-
+  // ---- Floating beast bar & 3D banner & 3D popups
   function drawFoeBar(tgt) {
     const left = beasts.filter(e => !e.dead).length;
     UI.foe(foeCtx, beasts.length > 1 ? `${tgt.name} · ${left} LEFT` : tgt.name, tgt.hp / tgt.maxHp, tgt.ghostHp / tgt.maxHp);
@@ -6164,7 +6154,7 @@ const vr = unseeded(() => {
     menuMesh.position.copy(cp).addScaledVector(vB, 1.8);
     menuMesh.lookAt(cp.x, menuMesh.position.y, cp.z);
     menuMesh.visible = true; drawMenu();
-    wristHUD.visible = foeBar.visible = banMesh.visible = false; state.bannerT = 0; // nothing may show through the menu
+    noteMesh.visible = foeBar.visible = banMesh.visible = false; state.bannerT = 0; // nothing may show through the menu
     for (const o of popPool) { o.active = false; o.sp.visible = false; }
     Music.duck(true);
   }
@@ -6498,18 +6488,26 @@ const vr = unseeded(() => {
   }
 
   function updateHUD(dt) {
-    // Wrist HUD anchored to off-hand
-    const off = slotBySide(offHand());
-    const offJoints = off.fakeJoints || (off.isHand ? off.hand?.joints : null);
-    if (jointPos(offJoints?.['wrist'], hudPos)) wristHUD.position.copy(hudPos).add(vB.set(0, 0.13, 0));
-    else { readPose(off.grip, hudPos, hudQ); wristHUD.position.copy(hudPos).add(vB.set(0, 0.13, 0)); }
-    if (shieldMount.visible && hasShield()) wristHUD.position.addScaledVector(rig.worldToLocal(camWorldPos(vA)).sub(wristHUD.position).normalize(), 0.13); // in front of the shield's straps
-    wristHUD.lookAt(camWorldPos(vA));
-    wristHUD.visible = !state.menuOpen && !hero.inVR?.string; // (not in the line of an arrow)
+    // Health and stamina on the sleeve
+    const side = offHand();
+    if (arms) for (const s of ['left', 'right']) arms[s].inlay(s === side ? sleeveMat : null);
     if ((state.wristT -= dt) <= 0) {
       state.wristT = 0.066;
-      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${game.round}|${P.combo}|${settings.vrMove}|${P.drawn}|${P.char}|${settings.perf ? vrScale.fps.toFixed(0) + vrScale.scale : ''}`;
-      if (key !== state.wristKey) { state.wristKey = key; drawWristHUD(); }
+      const key = `${Math.round(P.hp)}|${Math.round(P.ghostHp)}|${Math.round(P.st)}|${P.char}`;
+      if (key !== state.wristKey) { state.wristKey = key; UI.sleeve(sleeveCtx, P.char, P.hp / P.maxHp, P.ghostHp / P.maxHp, P.st / P.maxSt); sleeveTex.needsUpdate = true; }
+    }
+    // The small print: the frame rate if asked for, or how to use bow and staff during the first seconds with them
+    const hint = P.drawn && hero.hint && game.round > 0 && !hero.inVR?.string ? hero.hint : ''; // (not in the line of an arrow)
+    if (state.hintFor !== P.char) { state.hintFor = P.char; state.hintT = 10; }
+    if (hint) state.hintT -= dt;
+    const note = settings.perf ? `${vrScale.fps.toFixed(0)} fps · ${Math.round(vrScale.scale * 100)} %` : hint && state.hintT > 0 ? hint : '';
+    if (note && note !== state.note) { state.note = note; UI.note(noteCv.getContext('2d'), note); noteTex.needsUpdate = true; }
+    noteMesh.material.opacity += ((note ? 0.7 : 0) - noteMesh.material.opacity) * Math.min(1, dt * 4);
+    noteMesh.visible = noteMesh.material.opacity > 0.02 && !state.menuOpen;
+    if (noteMesh.visible) {
+      const off = slotBySide(side), j = off.fakeJoints || (off.isHand ? off.hand?.joints : null);
+      if (!jointPos(j?.['wrist'], hudPos)) readPose(off.grip, hudPos, hudQ);
+      noteMesh.position.copy(hudPos).add(vB.set(0, 0.1, 0)); noteMesh.lookAt(camWorldPos(vA));
     }
 
     // Floating beast HP bar
@@ -6588,7 +6586,7 @@ const vr = unseeded(() => {
     sortedFor = -1;
     closeMenu(); hideTeleport();
     rig.visible = false; swordMount.visible = false; shieldMount.visible = false;
-    wristHUD.visible = false; foeBar.visible = false; banMesh.visible = false;
+    noteMesh.visible = false; foeBar.visible = false; banMesh.visible = false;
     vigQuad.visible = false; laserLine.visible = false; laserDot.visible = false;
     for (const o of popPool) { o.active = false; o.sp.visible = false; }
     camera.remove(vigQuad);

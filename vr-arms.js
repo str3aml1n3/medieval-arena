@@ -24,6 +24,8 @@ const POSES = {
   open: pose([[-0.06, 0.1, 0.06], [-0.02, 0.1, 0.06], [0.0, 0.12, 0.08], [0.02, 0.16, 0.1]], [0, -0.1, -0.1, 0, 0], [0.07, 0.01, -0.05, -0.12]),
 };
 const AXIS = { x: 0.0055, y: -0.0235, tilt: 0.262, z: 0.01 }; // where the handle lies in the closed hand, and how the hand leans on it
+const TILT = 0.2;                                             // the band on the sleeve: its middle, turned this far from the thumb's side towards the palm
+const CUFF = { Sword: 0.014, Archer: 0.036, Wizard: 0.015 };  // and how far it starts from the sleeve's edge: between rim and strap, below the cord, along the quilting
 const ELBOW = { upper: 0.3, fore: 0.27, bend: 0.85 };         // lengths (m); how far a wrist gives way
 
 export async function loadArms({ std, mirrored, anisotropy = 4 }) {
@@ -79,6 +81,31 @@ export class Arm {
     const g = geo.clone(); g.setAttribute('skinIndex', new THREE.BufferAttribute(j, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(w, 4)); return g;
   }
   dress(who) { const s = SLEEVE[who] || 'Sword'; for (const n in this.sleeves) this.sleeves[n].visible = n === s; this.mat.Hand.color.setHex(SKIN[who] ?? 0xffffff); }
+
+  // Lays a band of `mat` round the sleeve near the cuff, like a trim, over the side of the forearm the player sees; null takes
+  // it off. It follows the sleeve it lies on. Its texture runs from left to right as the player sees it.
+  inlay(mat) {
+    const on = this.bands ||= {};
+    for (const n in this.sleeves) {
+      const s = this.sleeves[n], want = !!mat && s.visible; if (want && !on[n]) { on[n] = new THREE.Mesh(this.band(s, CUFF[n]), mat); on[n].receiveShadow = true; on[n].frustumCulled = false; this.bones.forearm.add(on[n]); }
+      if (on[n]) on[n].visible = want;
+    }
+  }
+  band(sleeve, at) {
+    const NU = 28, NV = 4, ARC = 2.5, WIDE = 0.019, LIFT = 0.0009, k = this.k, geo = sleeve.geometry, off = sleeve.position; geo.computeBoundingBox();
+    const from = geo.boundingBox.min.y + off.y + at, probe = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), ray = new THREE.Raycaster();
+    const dir = i => { const a = TILT + (i / NU - 0.5) * ARC * -k; return new V3(-Math.sin(a) * k, 0, -Math.cos(a)); }; // angle 0: the thumb's side, more = towards the palm
+    const R = []; for (let i = 0; i <= NU; i++) for (let j = 0; j <= NV; j++) {
+      const d = dir(i); ray.set(new V3(0, from + WIDE * j / NV, 0).addScaledVector(d, 0.2).sub(off), d.clone().negate()); const h = ray.intersectObject(probe)[0]; R.push(h && h.distance < 0.19 ? 0.2 - h.distance : 0.045);
+    }
+    const at2 = (i, j) => R[clamp(i, 0, NU) * (NV + 1) + clamp(j, 0, NV)], pos = [], uv = [], idx = [];
+    for (let i = 0; i <= NU; i++) for (let j = 0; j <= NV; j++) {
+      const r = Math.max(at2(i, j), (at2(i - 1, j) + at2(i + 1, j) + at2(i, j - 1) + at2(i, j + 1)) / 4) + LIFT, d = dir(i); // never inside the sleeve
+      pos.push(d.x * r, from + WIDE * j / NV, d.z * r); uv.push(i / NU, 1 - j / NV);
+      if (i < NU && j < NV) { const a = i * (NV + 1) + j, b = a + NV + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  }
 
   // a tracked hand: `joints` as three.js hands them out. Without turns of their own (simulated ones) these follow from the places.
   track(joints) {
