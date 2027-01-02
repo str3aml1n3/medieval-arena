@@ -8,6 +8,7 @@ import { BUILD } from './version.js';
 import { createNet } from './net.js';
 import { createCast } from './characters.js';
 import { loadArms, Arm } from './vr-arms.js';
+import { makeUi, fontsReady, SIZE as UI_SIZE } from './vr-ui.js';
 const net = createNet(); // co-op (net.js); it gets hold of the game at the end of this file
 
 // The world is the same on every visit: while it's being built (the ground, the clutter, the town, its houses' types,
@@ -5178,6 +5179,7 @@ function updateCamera(dt) {
 // and a sunken channel, and fills of grainy, bevelled colour like Gothic's bar textures. The frame is a CSS
 // border-image (the ends keep their shape at any width), and the fills are cut off by clip-path instead of squeezed,
 // so their grain doesn't smear as the bar drops.
+const SKIN = {}; // the same canvases, for the panels in VR (vr-ui.js)
 (function barSkins() {
   const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
   const W = 256, H = 44, [fc, f] = cv(W, H);
@@ -5203,6 +5205,7 @@ function updateCamera(dt) {
     const rg = f.createRadialGradient(x - 1.2, 20.5, 0.5, x, 22, 4.5); rg.addColorStop(0, '#d9d0bd'); rg.addColorStop(0.5, '#6d665a'); rg.addColorStop(1, '#1a1511');
     f.fillStyle = rg; f.beginPath(); f.arc(x, 22, 4.2, 0, 7); f.fill();
   }
+  SKIN.frame = fc;
   const fill = (top, mid, bot) => {
     const [c, x] = cv(128, 24);
     const gr = x.createLinearGradient(0, 0, 0, 24);
@@ -5231,7 +5234,7 @@ function updateCamera(dt) {
   for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(${Math.random() < 0.6 ? '0,0,0' : '255,240,215'},${rand(0.04, 0.16)})`; g.fillRect(rand(0, 256), rand(0, 256), rand(0.8, 2.4), rand(0.8, 2.2)); }
   for (let i = 0; i < 40; i++) { const x = rand(0, 256), y = rand(0, 256), r = rand(6, 26), gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(0,0,0,${rand(0.05, 0.14)})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); } // grime
   for (let i = 0; i < 34; i++) { g.strokeStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '255,235,200'},${rand(0.06, 0.16)})`; g.lineWidth = rand(0.5, 1.1); const x = rand(0, 256), y = rand(0, 256), a = rand(-0.5, 0.5); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * rand(14, 60), y + Math.sin(a) * rand(14, 60)); g.stroke(); }
-  css.setProperty('--tex-grain', url(gc));
+  css.setProperty('--tex-grain', url(gc)); SKIN.grain = gc;
   // a quieter grain for full-screen backdrops (bright specks there read as falling snow)
   const [bc, b] = cv(256);
   for (let i = 0; i < 1800; i++) { b.fillStyle = `rgba(${Math.random() < 0.85 ? '0,0,0' : '255,240,215'},${rand(0.03, 0.08)})`; b.fillRect(rand(0, 256), rand(0, 256), rand(0.8, 2), rand(0.8, 2)); }
@@ -5703,41 +5706,45 @@ const vr = unseeded(() => {
   // Teleport arc + pulsing target ring
   const TP_STEPS = 24;
   const tpPositions = new Float32Array((TP_STEPS + 1) * 3);
-  const tpGeo = new THREE.BufferGeometry();
-  tpGeo.setAttribute('position', new THREE.BufferAttribute(tpPositions, 3));
-  const tpMat = new THREE.LineBasicMaterial({ color: 0xf0cf8a, transparent: true, opacity: 0.9, depthWrite: false });
-  const tpLine = new THREE.Line(tpGeo, tpMat); tpLine.frustumCulled = false; tpLine.visible = false; scene.add(tpLine);
-  const tpRingMat = new THREE.MeshBasicMaterial({ color: 0xf0cf8a, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false });
-  const tpRing = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.42, 32).rotateX(-Math.PI / 2), tpRingMat); tpRing.visible = false; scene.add(tpRing);
-  const tpCore = new THREE.Mesh(new THREE.CircleGeometry(0.14, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf0cf8a, transparent: true, opacity: 0.35, depthWrite: false })); tpRing.add(tpCore);
+  // the arc is a flat ribbon that fades in from the hand
+  const UI = makeUi(SKIN), tpRibbon = new Float32Array((TP_STEPS + 1) * 6), tpFade = new Float32Array((TP_STEPS + 1) * 8).fill(1), tpIdx = [];
+  for (let i = 0; i <= TP_STEPS; i++) { tpFade[i * 8 + 3] = tpFade[i * 8 + 7] = Math.min(1, i / 3) * 0.85; if (i < TP_STEPS) tpIdx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2); }
+  const tpGeo = new THREE.BufferGeometry(); tpGeo.setIndex(tpIdx);
+  tpGeo.setAttribute('position', new THREE.BufferAttribute(tpRibbon, 3)); tpGeo.setAttribute('color', new THREE.BufferAttribute(tpFade, 4));
+  const uiMat = o => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false, fog: false, ...o }); // drawn in its own colours, not the scene's light
+  const uiTex = cv => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  const tpMat = uiMat({ color: 0xf0cf8a, vertexColors: true, side: THREE.DoubleSide });
+  const tpLine = new THREE.Mesh(tpGeo, tpMat); tpLine.frustumCulled = false; tpLine.visible = false; scene.add(tpLine);
+  const tpRingMat = uiMat({ color: 0xf0cf8a, map: uiTex(UI.ring()) });
+  const tpRing = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.1).rotateX(-Math.PI / 2), tpRingMat); tpRing.visible = false; scene.add(tpRing);
 
   // Laser pointer for 3D VR menu
-  const laserPositions = new Float32Array(6);
-  const laserGeo = new THREE.BufferGeometry(); laserGeo.setAttribute('position', new THREE.BufferAttribute(laserPositions, 3));
-  const laserLine = new THREE.Line(laserGeo, new THREE.LineBasicMaterial({ color: 0xf0cf8a, transparent: true, opacity: 0.85 }));
+  const laserGeo = new THREE.CylinderGeometry(0.0011, 0.0026, 1, 6, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5); // a beam along +Z that thins and fades
+  { const p = laserGeo.attributes.position, c = new Float32Array(p.count * 4).fill(1); for (let i = 0; i < p.count; i++) c[i * 4 + 3] = p.getZ(i) > 0.5 ? 0.2 : 0.85; laserGeo.setAttribute('color', new THREE.BufferAttribute(c, 4)); }
+  const laserLine = new THREE.Mesh(laserGeo, uiMat({ color: 0xffdf9e, vertexColors: true }));
   laserLine.frustumCulled = false; laserLine.visible = false; scene.add(laserLine);
-  const laserDot = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff0c0, depthTest: false }));
+  const laserDot = new THREE.Mesh(new THREE.PlaneGeometry(0.052, 0.052), uiMat({ color: 0xfff0c0, map: uiTex(UI.spot()), depthTest: false }));
   laserDot.renderOrder = 1000; laserDot.visible = false; scene.add(laserDot);
 
   // Wrist HUD (off-hand inner wrist)
-  const wristCv = document.createElement('canvas'); wristCv.width = 256; wristCv.height = 136;
+  const wristCv = document.createElement('canvas'); [wristCv.width, wristCv.height] = UI_SIZE.wrist;
   const wristCtx = wristCv.getContext('2d');
-  const wristTex = new THREE.CanvasTexture(wristCv); wristTex.colorSpace = THREE.SRGBColorSpace;
-  const wristHUD = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), new THREE.MeshBasicMaterial({ map: wristTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  const wristTex = uiTex(wristCv);
+  const wristHUD = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.085), uiMat({ map: wristTex }));
   wristHUD.visible = false; rig.add(wristHUD);
 
   // Floating beast HP bar sprite
-  const foeCv = document.createElement('canvas'); foeCv.width = 320; foeCv.height = 56;
+  const foeCv = document.createElement('canvas'); [foeCv.width, foeCv.height] = UI_SIZE.foe;
   const foeCtx = foeCv.getContext('2d');
-  const foeTex = new THREE.CanvasTexture(foeCv); foeTex.colorSpace = THREE.SRGBColorSpace;
-  const foeBar = new THREE.Sprite(new THREE.SpriteMaterial({ map: foeTex, transparent: true, depthTest: false }));
+  const foeTex = uiTex(foeCv);
+  const foeBar = new THREE.Sprite(new THREE.SpriteMaterial({ map: foeTex, transparent: true, depthTest: false, toneMapped: false, fog: false }));
   foeBar.scale.set(1.25, 0.22, 1); foeBar.visible = false; foeBar.renderOrder = 20; scene.add(foeBar);
 
   // 3D Round / Victory banner
-  const banCv = document.createElement('canvas'); banCv.width = 512; banCv.height = 160;
+  const banCv = document.createElement('canvas'); [banCv.width, banCv.height] = UI_SIZE.banner;
   const banCtx = banCv.getContext('2d');
-  const banTex = new THREE.CanvasTexture(banCv); banTex.colorSpace = THREE.SRGBColorSpace;
-  const banMat = new THREE.MeshBasicMaterial({ map: banTex, transparent: true, opacity: 0, depthTest: false, depthWrite: false });
+  const banTex = uiTex(banCv);
+  const banMat = uiMat({ map: banTex, opacity: 0, depthTest: false });
   const banMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.66), banMat); banMesh.visible = false; banMesh.renderOrder = 50; scene.add(banMesh);
 
   // Camera-attached damage vignette & teleport comfort blink
@@ -5760,21 +5767,23 @@ const vr = unseeded(() => {
   // Pooled 3D popup sprites
   const POP_POOL = 16;
   const popPool = Array.from({ length: POP_POOL }, () => {
-    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+    const cv = document.createElement('canvas'); [cv.width, cv.height] = UI_SIZE.pop;
     const ctx = cv.getContext('2d');
-    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthTest: false });
+    const tex = uiTex(cv);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0, depthTest: false, toneMapped: false, fog: false });
     const sp = new THREE.Sprite(mat); sp.scale.set(0.8, 0.2, 1); sp.visible = false; sp.renderOrder = 30; scene.add(sp);
     return { cv, ctx, tex, mat, sp, active: false, t: 0, pos: new V3() };
   });
 
   // Interactive 3D Pause & Fallen menu panel
-  const menuCv = document.createElement('canvas'); menuCv.width = 512; menuCv.height = 512;
+  const MENU_W = 1.2; // metres; the canvas has a soft margin round the sheet
+  const menuCv = document.createElement('canvas'); [menuCv.width, menuCv.height] = UI_SIZE.menu;
   const menuCtx = menuCv.getContext('2d');
-  const menuTex = new THREE.CanvasTexture(menuCv); menuTex.colorSpace = THREE.SRGBColorSpace;
-  const menuMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), new THREE.MeshBasicMaterial({ map: menuTex, transparent: true, depthTest: false, side: THREE.DoubleSide }));
+  const menuTex = uiTex(menuCv);
+  const menuMesh = new THREE.Mesh(new THREE.PlaneGeometry(MENU_W, MENU_W), uiMat({ map: menuTex, depthTest: false }));
   menuMesh.visible = false; menuMesh.renderOrder = 100; scene.add(menuMesh);
-  let menuButtons = [], hoveredBtn = -1;
+  let menuButtons = [], hoveredBtn = null; // the id of the button pointed at
+  fontsReady(() => { state.wristKey = state.foeKey = ''; if (state.menuOpen) drawMenu(); });
 
   // Scratch vectors / matrices
   const vA = new V3(), vB = new V3(), vC = new V3(), vD = new V3(), vE = new V3(), vF = new V3();
@@ -6033,10 +6042,15 @@ const vr = unseeded(() => {
       state.tpPoint.copy(outPt);
     }
     state.tpValid = landed && valid;
+    const side = 0.013 / (Math.hypot(dir.x, dir.z) || 1), sx = -dir.z * side, sz = dir.x * side; // half the ribbon's width, level
+    for (let i = 0; i <= TP_STEPS; i++) for (const k of [0, 1]) {
+      const o = i * 6 + k * 3, d = k ? 1 : -1;
+      tpRibbon[o] = tpPositions[i * 3] + sx * d; tpRibbon[o + 1] = tpPositions[i * 3 + 1]; tpRibbon[o + 2] = tpPositions[i * 3 + 2] + sz * d;
+    }
     tpGeo.attributes.position.needsUpdate = true;
-    tpGeo.setDrawRange(0, Math.min(TP_STEPS, hitIdx) + 1);
+    tpGeo.setDrawRange(0, Math.min(TP_STEPS, hitIdx) * 6);
     const col = state.tpValid ? 0xf0cf8a : 0xc43a2b;
-    tpMat.color.setHex(col); tpRingMat.color.setHex(col); tpCore.material.color.setHex(col);
+    tpMat.color.setHex(col); tpRingMat.color.setHex(col);
     tpLine.visible = true;
     tpRing.visible = landed;
     if (landed) {
@@ -6083,65 +6097,30 @@ const vr = unseeded(() => {
 
   // ---- Wrist HUD & floating beast bar & 3D banner & 3D popups
   function drawWristHUD() {
-    const ctx = wristCtx, W = 256, H = 136;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(20,12,8,0.82)'; ctx.fillRect(4, 4, W - 8, H - 8);
-    ctx.strokeStyle = 'rgba(217,180,106,0.8)'; ctx.lineWidth = 3; ctx.strokeRect(4, 4, W - 8, H - 8);
-    const hp = clamp(P.hp / P.maxHp, 0, 1), gh = clamp(P.ghostHp / P.maxHp, 0, 1), st = clamp(P.st / P.maxSt, 0, 1);
-    ctx.fillStyle = '#eadfc8'; ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(game.round > 0 ? 'ROUND ' + toRoman(game.round) : 'ARENA', 18, 28);
-    if (P.combo >= 2 && !settings.perf) { ctx.fillStyle = '#ffdca0'; ctx.textAlign = 'right'; ctx.fillText(P.combo + '×', W - 18, 28); ctx.textAlign = 'left'; }
-    // HP bar
-    ctx.fillStyle = '#140806'; ctx.fillRect(18, 42, W - 36, 22);
-    ctx.fillStyle = 'rgba(255,226,190,0.35)'; ctx.fillRect(18, 42, (W - 36) * gh, 22);
-    ctx.fillStyle = '#c42b1c'; ctx.fillRect(18, 42, (W - 36) * hp, 22);
-    // Stamina bar
-    ctx.fillStyle = '#140f06'; ctx.fillRect(18, 72, W - 36, 16);
-    ctx.fillStyle = '#cfa84c'; ctx.fillRect(18, 72, (W - 36) * st, 16);
-    ctx.fillStyle = 'rgba(234,223,200,0.75)'; ctx.font = '13px sans-serif';
-    const mv = settings.vrMove === 'stick' ? 'STICK' : settings.vrMove === 'teleport' ? 'TELEPORT' : 'STICK + TP';
-    ctx.fillText(hero.hint && P.drawn ? hero.hint : mv + ' · ' + (!P.drawn ? 'PUT AWAY' : 'BLADE OUT'), 18, 112);
-    if (settings.perf) { ctx.textAlign = 'right'; ctx.fillText(`${vrScale.fps.toFixed(0)} fps · ${Math.round(vrScale.scale * 100)} %`, W - 18, 28); ctx.textAlign = 'left'; } // (Show frame rate, in the settings)
+    const mv = settings.vrMove === 'stick' ? 'Stick' : settings.vrMove === 'teleport' ? 'Teleport' : 'Stick + teleport';
+    UI.wrist(wristCtx, {
+      round: game.round > 0 ? 'Round ' + toRoman(game.round) : 'Arena',
+      right: settings.perf ? `${vrScale.fps.toFixed(0)} fps · ${Math.round(vrScale.scale * 100)} %` : P.combo >= 2 ? P.combo + '×' : '', small: settings.perf, // (Show frame rate, in the settings)
+      hp: P.hp / P.maxHp, ghost: P.ghostHp / P.maxHp, st: P.st / P.maxSt,
+      note: hero.hint && P.drawn ? hero.hint : mv + ' · ' + (P.drawn ? 'blade drawn' : 'blade put away'),
+    });
     wristTex.needsUpdate = true;
   }
 
   function drawFoeBar(tgt) {
-    const ctx = foeCtx, W = 320, H = 56;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(18,10,6,0.78)'; ctx.fillRect(10, 24, W - 20, 22);
-    ctx.strokeStyle = 'rgba(217,180,106,0.8)'; ctx.lineWidth = 2; ctx.strokeRect(10, 24, W - 20, 22);
-    ctx.fillStyle = 'rgba(255,226,190,0.3)'; ctx.fillRect(12, 26, (W - 24) * clamp(tgt.ghostHp / tgt.maxHp, 0, 1), 18);
-    ctx.fillStyle = '#b9381c'; ctx.fillRect(12, 26, (W - 24) * clamp(tgt.hp / tgt.maxHp, 0, 1), 18);
-    ctx.fillStyle = '#f0d08a'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
     const left = beasts.filter(e => !e.dead).length;
-    ctx.fillText(beasts.length > 1 ? `${tgt.name} · ${left} LEFT` : tgt.name, W / 2, 18);
+    UI.foe(foeCtx, beasts.length > 1 ? `${tgt.name} · ${left} LEFT` : tgt.name, tgt.hp / tgt.maxHp, tgt.ghostHp / tgt.maxHp);
     foeTex.needsUpdate = true;
   }
 
   function showBanner(text, sub = '', dur = 2.2) {
-    const ctx = banCtx, W = 512, H = 160;
-    ctx.clearRect(0, 0, W, H);
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 54px serif';
-    ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(text, W / 2 + 2, 74);
-    ctx.fillStyle = '#f3dcab'; ctx.fillText(text, W / 2, 72);
-    if (sub) {
-      ctx.font = '24px sans-serif';
-      ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillText(sub, W / 2 + 1, 118);
-      ctx.fillStyle = '#e8d8b8'; ctx.fillText(sub, W / 2, 116);
-    }
-    banTex.needsUpdate = true;
+    UI.banner(banCtx, text, sub); banTex.needsUpdate = true;
     state.bannerT = dur; state.bannerDur = dur; banMesh.visible = true; banMat.opacity = 1;
   }
 
   function popText3D(p, text, cls) {
     const slot = popPool.find(o => !o.active) || popPool[0];
-    const ctx = slot.ctx; ctx.clearRect(0, 0, 256, 64);
-    ctx.textAlign = 'center';
-    ctx.font = cls === 'crit' ? 'bold 46px sans-serif' : cls === 'timing' ? 'bold 26px sans-serif' : 'bold 38px sans-serif';
-    ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillText(text, 130, 44);
-    ctx.fillStyle = cls === 'crit' ? '#ffb347' : cls === 'player' ? '#ff5b4b' : cls === 'block' ? '#d6e0ea' : cls === 'timing' ? '#f6e7a8' : '#ffd9a0';
-    ctx.fillText(text, 128, 42);
+    UI.pop(slot.ctx, text, cls);
     slot.tex.needsUpdate = true;
     slot.pos.copy(p).add(new V3(rand(-0.15, 0.15), 0.15, rand(-0.15, 0.15)));
     slot.t = 0; slot.active = true; slot.sp.visible = true; slot.mat.opacity = 1;
@@ -6149,54 +6128,34 @@ const vr = unseeded(() => {
 
   // ---- Interactive 3D Pause & Fallen menu
   function drawMenu() {
-    const ctx = menuCtx, W = 512, H = 512;
-    ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(20,12,8,0.94)'; ctx.fillRect(16, 16, W - 32, H - 32);
-    ctx.strokeStyle = '#d9b46a'; ctx.lineWidth = 4; ctx.strokeRect(16, 16, W - 32, H - 32);
-    ctx.textAlign = 'center'; ctx.fillStyle = '#f3dcab'; ctx.font = 'bold 40px serif';
-    ctx.fillText(state.menuMode === 'fallen' ? 'YOU HAVE FALLEN' : 'PAUSED', W / 2, 72);
-    if (hero.hint && state.menuMode !== 'fallen') { ctx.font = '17px sans-serif'; ctx.fillStyle = '#e8d8b8'; ctx.fillText(hero.hint, W / 2, 102); }
-    if (state.menuMode === 'fallen') {
-      ctx.font = '22px sans-serif'; ctx.fillStyle = '#e8d8b8';
-      ctx.fillText('Reached round ' + toRoman(game.round), W / 2, 122);
-      menuButtons = [
-        { id: 'again', label: net.guest ? 'Waiting for the host' : 'Fight Again', y: 185, h: 66, main: true },
-        { id: 'exit', label: 'Exit VR', y: 275, h: 60 },
-      ];
-    } else {
-      const mvLabel = settings.vrMove === 'stick' ? 'Stick Only' : settings.vrMove === 'teleport' ? 'Teleport Only' : 'Stick + Teleport';
-      const tnLabel = settings.vrTurn === 'smooth' ? 'Smooth Turn' : 'Snap Turn (30°)';
-      const hdLabel = settings.vrHand === 'left' ? 'Left Hand' : 'Right Hand';
-      menuButtons = [
-        { id: 'resume', label: 'Resume', y: 118, h: 50, main: true },
-        { id: 'move', label: 'Move: ' + mvLabel, y: 176, h: 44 },
-        { id: 'turn', label: 'Turn: ' + tnLabel, y: 228, h: 44 },
-        { id: 'hand', label: 'Weapon: ' + hdLabel, y: 280, h: 44 },
-        { id: 'who', label: 'Fighter: ' + (CHARACTERS[settings.char] || CHARACTERS[P.char]).name + (settings.char !== P.char ? '…' : ''), y: 332, h: 44 },
-        { id: 'restart', label: net.guest ? 'Only the host restarts' : 'Restart', y: 384, h: 44 },
-        { id: 'exit', label: 'Exit VR', y: 436, h: 44 },
-      ];
-    }
-    menuButtons.forEach((b, i) => {
-      const hov = i === hoveredBtn;
-      ctx.fillStyle = b.main ? (hov ? '#f2d38a' : '#cfa052') : (hov ? '#4f3622' : '#2a1b12');
-      ctx.fillRect(64, b.y, W - 128, b.h);
-      ctx.strokeStyle = hov ? '#fff3d2' : 'rgba(217,180,106,0.75)'; ctx.lineWidth = hov ? 3 : 2;
-      ctx.strokeRect(64, b.y, W - 128, b.h);
-      ctx.fillStyle = b.main ? '#1c1006' : '#f3dcab'; ctx.font = 'bold 24px sans-serif';
-      ctx.fillText(b.label, W / 2, b.y + b.h * 0.62);
-    });
+    const fallen = state.menuMode === 'fallen';
+    menuButtons = UI.menu(menuCtx, fallen ? {
+      title: 'You have fallen', sub: 'You reached round ' + toRoman(game.round), rows: [],
+      main: { id: 'again', label: net.guest ? 'Waiting for the host' : 'Fight again' }, foot: [{ id: 'exit', label: 'Exit VR' }],
+    } : {
+      title: 'Paused', sub: [game.round > 0 && 'Round ' + toRoman(game.round), hero.hint].filter(Boolean).join(' · '),
+      main: { id: 'resume', label: 'Resume' },
+      rows: [
+        { id: 'move', label: 'Movement', value: settings.vrMove === 'stick' ? 'Stick' : settings.vrMove === 'teleport' ? 'Teleport' : 'Stick + teleport' },
+        { id: 'turn', label: 'Turning', value: settings.vrTurn === 'smooth' ? 'Smooth' : 'Steps of 30°' },
+        { id: 'hand', label: 'Weapon hand', value: settings.vrHand === 'left' ? 'Left' : 'Right' },
+        { id: 'who', label: 'Fighter', value: (CHARACTERS[settings.char] || CHARACTERS[P.char]).name + (settings.char !== P.char ? '…' : '') },
+      ],
+      foot: [{ id: 'restart', label: net.guest ? 'Only the host restarts' : 'Restart' }, { id: 'exit', label: 'Exit VR' }],
+    }, hoveredBtn);
     menuTex.needsUpdate = true;
   }
 
   function openMenu(mode = 'pause') {
-    state.menuOpen = true; state.menuMode = mode; hoveredBtn = -1; state.menuClickPending = null;
+    state.menuOpen = true; state.menuMode = mode; hoveredBtn = null; state.menuClickPending = null;
     hideTeleport();
     const cp = camWorldPos(vA);
     camera.getWorldDirection(vB); vB.y = 0; if (vB.lengthSq() < 1e-4) vB.set(0, 0, -1); vB.normalize();
     menuMesh.position.copy(cp).addScaledVector(vB, 1.8);
     menuMesh.lookAt(cp.x, menuMesh.position.y, cp.z);
     menuMesh.visible = true; drawMenu();
+    wristHUD.visible = foeBar.visible = banMesh.visible = false; state.bannerT = 0; // nothing may show through the menu
+    for (const o of popPool) { o.active = false; o.sp.visible = false; }
     Music.duck(true);
   }
 
@@ -6232,30 +6191,27 @@ const vr = unseeded(() => {
     getAimRay(side, vA, vB);
     const n = vC.set(0, 0, 1).applyQuaternion(menuMesh.quaternion);
     const denom = vB.dot(n);
-    let hit = null, idx = -1;
+    let hit = null, over = null;
     if (Math.abs(denom) > 1e-4) {
       const t = vD.subVectors(menuMesh.position, vA).dot(n) / denom;
       if (t > 0.1 && t < 8) {
         vE.copy(vA).addScaledVector(vB, t);
         const local = menuMesh.worldToLocal(vF.copy(vE));
-        if (Math.abs(local.x) <= 0.575 && Math.abs(local.y) <= 0.575) {
+        const px = (local.x / MENU_W + 0.5) * menuCv.width, py = (0.5 - local.y / MENU_W) * menuCv.height;
+        if (px >= 0 && px <= menuCv.width && py >= 0 && py <= menuCv.height) {
           hit = vE;
-          const px = (local.x / 1.15 + 0.5) * 512;
-          const py = (0.5 - local.y / 1.15) * 512;
-          if (px >= 64 && px <= 448) idx = menuButtons.findIndex(b => py >= b.y && py <= b.y + b.h);
+          over = menuButtons.find(b => px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h)?.id ?? null;
         }
       }
     }
-    if (idx !== hoveredBtn) { hoveredBtn = idx; drawMenu(); }
-    laserPositions[0] = vA.x; laserPositions[1] = vA.y; laserPositions[2] = vA.z;
+    if (over !== hoveredBtn) { hoveredBtn = over; drawMenu(); }
     const end = hit || vD.copy(vA).addScaledVector(vB, 2.2);
-    laserPositions[3] = end.x; laserPositions[4] = end.y; laserPositions[5] = end.z;
-    laserGeo.attributes.position.needsUpdate = true;
+    laserLine.position.copy(vA); laserLine.lookAt(end); laserLine.scale.z = Math.max(0.01, vA.distanceTo(end));
     laserLine.visible = true;
-    laserDot.visible = !!hit; if (hit) laserDot.position.copy(hit);
+    laserDot.visible = !!hit; if (hit) { laserDot.position.copy(hit); laserDot.quaternion.copy(menuMesh.quaternion); }
     if (state.menuClickPending) {
       state.menuClickPending = null;
-      if (hoveredBtn >= 0) activateMenuBtn(menuButtons[hoveredBtn].id);
+      if (hoveredBtn) activateMenuBtn(hoveredBtn);
       else if (state.menuMode === 'fallen') activateMenuBtn('again');
     }
   }
@@ -6559,7 +6515,7 @@ const vr = unseeded(() => {
     if (state.bannerT > 0) {
       state.bannerT -= dt;
       const cp = camWorldPos(vA); camera.getWorldDirection(vB); vB.y = 0; if (vB.lengthSq() < 1e-4) vB.set(0, 0, -1); vB.normalize();
-      banMesh.position.copy(cp).addScaledVector(vB, 3.2); banMesh.position.y = cp.y + 0.35;
+      banMesh.position.copy(cp).addScaledVector(vB, 3.2); banMesh.position.y = cp.y + 1.05; // above a beast's bar
       banMesh.lookAt(cp.x, banMesh.position.y, cp.z);
       banMat.opacity = clamp(state.bannerT / Math.min(0.6, state.bannerDur), 0, 1);
       if (state.bannerT <= 0) banMesh.visible = false;
