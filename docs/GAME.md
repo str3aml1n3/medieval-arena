@@ -85,7 +85,7 @@ names). Animation is procedural:
 
 ## Look
 - **Colour grading:** `CustomToneMapping` (a patched shader chunk) is the filmic curve plus saturation, cool shadows and warm highlights. It runs in each material's own tone-mapping step, so there is no extra pass. The sky, barrier and particles write their colours directly and aren't graded.
-- **Contact shadows** (`contacts`, `updateContacts`): ambient occlusion under the fighters, worked out in the arena floor's shader from where bodies and feet are (bodies only on touch devices). Crates and barrels have soft discs. It is not full-screen SSAO, which would need an extra pass.
+- **Contact shadows** (`contacts`, `updateContacts`): ambient occlusion under the fighters, worked out in the arena floor's shader from where bodies and feet are (bodies only on touch devices). A fallen body's shadow and blood lie under the body itself (`Beast.middle()`), not where it stood. Crates and barrels have soft discs. It is not full-screen SSAO, which would need an extra pass.
 - **Rim light** (`rimHighlight`): a Fresnel term on the fighters, cool and faint on the hero, warm on the birds, scaled by `Daylight.st.rim`. The same function draws the gold lock-on glow and the hit flash.
 - **Marks** (`Marks`): boot prints, bird tracks, scuffs and scorches. One instanced mesh with a small atlas; each fades with age.
 - **Bunting:** one instanced mesh, waved in the vertex shader by `grassWind`. Grass also bends away from whoever walks through it.

@@ -1891,7 +1891,7 @@ function updateContacts() {
   for (let k = 0; k < 4; k++) {
     const e = beasts[k], R = e?.rig;
     if (!e) { contacts[1 + k].w = 0; if (feet) contacts[7 + k * 2].w = contacts[8 + k * 2].w = 0; continue; }
-    contacts[1 + k].set(e.pos.x, e.pos.z, 1.05 * e.s, 0.6 * (1 - clamp((R.body.position.y - 1.25) * 0.8, 0, 0.7)));
+    const [ex, ez] = e.middle(); contacts[1 + k].set(ex, ez, 1.05 * e.s, 0.6 * (1 - clamp((R.body.position.y - 1.25) * 0.8, 0, 0.7)));
     if (feet) { if (!e.dead) { foot(7 + k * 2, R.lAn, 0.32 * e.s); foot(8 + k * 2, R.rAn, 0.32 * e.s); } else contacts[7 + k * 2].w = contacts[8 + k * 2].w = 0; }
   }
 }
@@ -3680,7 +3680,7 @@ class Beast {
       case 'dead':
         faceK = 0; velK = 3; this.deadT += dt;
         if (!this.fell && this.deadT >= FALL_T) { // the body meets the sand, whatever slow motion or a pause did to the clock
-          this.fell = true; SFX.thud(); dust(this.pos, 30, 1.2, 1.9); shake = Math.max(shake, 0.28 * this.s); addPool(this.pos.x, this.pos.z, 1.15 * this.s);
+          this.fell = true; SFX.thud(); dust(this.pos, 30, 1.2, 1.9); shake = Math.max(shake, 0.28 * this.s); addPool(...this.middle(), 1.15 * this.s);
         }
         break;
     }
@@ -3756,6 +3756,8 @@ class Beast {
     R.tail.rotation.y += L.y; R.tail.rotation.x += L.x; R.n2.rotation.y -= L.y * 0.25;
     this.settle(dt);
   }
+  // where its body is over the ground: a fallen one lies beside the spot it stood on, and its shadow and blood belong under it
+  middle() { if (!this.dead) return [this.pos.x, this.pos.z]; const b = this.rig.body; b.updateWorldMatrix(true, false); return [b.matrixWorld.elements[12], b.matrixWorld.elements[14]]; }
   // after the pose: squash and stretch, standing on the ground, falling when killed, hit flash, glowing eyes
   settle(dt) {
     const R = this.rig, st = this.state;
@@ -3968,7 +3970,7 @@ class Ogre extends Beast {
       case 'stagger': faceK = 0.6; velK = 4;
         if (this.t >= this.stagDur) { if (gap < 1.7 && Math.random() < 0.5 * this.aggr) this.strike(false); else { this.setState('circle'); this.think = rand(0.2, 0.7); } } break;
       case 'dead': faceK = 0; velK = 3; this.deadT += dt;
-        if (!this.fell && this.deadT >= FALL_T) { this.fell = true; SFX.slam(); dust(this.pos, 46, 1.7, 2.4); shake = Math.max(shake, 0.7); this.jigV += 14; addPool(this.pos.x, this.pos.z, 1.5 * this.s); } break;
+        if (!this.fell && this.deadT >= FALL_T) { this.fell = true; SFX.slam(); dust(this.pos, 46, 1.7, 2.4); shake = Math.max(shake, 0.7); this.jigV += 14; addPool(...this.middle(), 1.5 * this.s); } break;
     }
     const y0 = this.yaw; this.move(dt, want, face, faceK, velK);
     if (faceK > 0) { const most = (this.state === 'rushWind' ? 2.6 : 1.9) * dt; this.yaw = y0 + clamp(angWrap(this.yaw - y0), -most, most); } // a body like that takes its time to come round
