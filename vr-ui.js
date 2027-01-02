@@ -1,8 +1,8 @@
-// What the panels look like in a headset: the pause and fallen menus, the wrist panel, the bar over a beast, banners and hit
+// What the panels look like in a headset: the pause and fallen menus, the bands on the sleeve, the bar over a beast, banners and hit
 // numbers, all drawn on canvases in the style of the flat menus (index.html): Cinzel and Alegreya Sans, dark leather, worn gold,
 // and the same iron bars (barSkins() and uiSkins() in game.js). Only drawing happens here; game.js decides what to say and when.
 // Everything keeps to sizes that stay sharp on a Quest 2 and is redrawn only when something on it changes.
-export const SIZE = { menu: [1024, 1024], wrist: [512, 272], foe: [640, 112], banner: [1024, 320], pop: [384, 96] };
+export const SIZE = { menu: [1024, 1024], sleeve: [384, 64], note: [384, 64], foe: [640, 112], banner: [1024, 320], pop: [384, 96] };
 const HEAD = "'Cinzel',Georgia,serif", TEXT = "'Alegreya Sans','Segoe UI',system-ui,sans-serif";
 // a canvas draws with a web font only once it has arrived; `redraw` is called then
 export const fontsReady = redraw => Promise.all([`700 40px ${HEAD}`, `400 40px ${TEXT}`, `700 40px ${TEXT}`].map(f => document.fonts?.load(f))).then(redraw, () => {});
@@ -61,18 +61,33 @@ export function makeUi(skin) { // skin: { frame, grain } canvases
     c.fillStyle = g; c.fillRect(cx + v - 10, cy, 10, ch); c.restore();
   }
 
-  // d: { round, right, hp, ghost, st, note }
-  let wristBack = null;
-  function wrist(c, d) {
-    const [W, H] = SIZE.wrist;
-    if (!wristBack) { wristBack = document.createElement('canvas'); wristBack.width = W; wristBack.height = H; sheet(wristBack.getContext('2d'), 16, 14, W - 32, H - 32, 26, 0.86); }
-    c.clearRect(0, 0, W, H); c.drawImage(wristBack, 0, 0);
-    text(c, d.round, 42, 66, 34, { head: true, color: 'gold', max: 240 });
-    if (d.right) text(c, d.right, W - 42, 65, d.small ? 27 : 36, { align: 'right', color: d.small ? 'rgba(241,232,214,.82)' : '#ffdca0', head: !d.small });
-    bar(c, 34, 82, W - 68, 56, HP, d.hp, d.ghost);
-    bar(c, 34, 140, W - 140, 38, ST, d.st);
-    text(c, d.note, 42, 218, 27, { weight: 400, color: 'rgba(241,232,214,.85)', max: W - 84 });
+  // Health and stamina as part of the sleeve on the off arm: two narrow bands round the cuff, worked like a trim. Enamel let into
+  // the swordsman's bracer, thread in the archer's leather and the wizard's cloth. The colour runs back as they are spent and
+  // leaves a shallow groove through which the sleeve shows. Arm.inlay() in vr-arms.js lays this on, lit like the sleeve.
+  const TRIM = { swordsman: ['#74170f', '#7d6230', '#6d6048'], archer: ['#8a2414', '#8a6830', '#8a693f'], wizard: ['#861d2a', '#947332', '#7f8292'] };
+  function sleeve(c, who, hp, ghost, st) {
+    const [W, H] = SIZE.sleeve, trim = TRIM[who] || TRIM.swordsman, sewn = who !== 'swordsman', x = W * 0.1, len = W * 0.8;
+    c.clearRect(0, 0, W, H);
+    const band = (y, h, color, v, gh) => {
+      c.fillStyle = vertical(c, y, y + h, 'rgba(8,5,4,.6)', 'rgba(8,5,4,.36)'); c.fillRect(0, y, W, h);
+      const put = (from, to, style) => {
+        const a = x + len * clamp01(from), b = x + len * clamp01(to); if (b <= a) return; c.fillStyle = style;
+        if (!sewn) { c.fillRect(a, y, b - a, h); return; }
+        for (let t = a; t < b; t += 4) { c.beginPath(); c.moveTo(t + 2, y); c.lineTo(t + 5, y); c.lineTo(t + 3, y + h); c.lineTo(t, y + h); c.fill(); } // slanting stitches
+      };
+      put(v, gh, 'rgba(214,180,140,.3)'); put(0, v, color);
+      if (v > 0.02) { c.fillStyle = color; c.fillRect(0, y, x, h); }
+      c.fillStyle = vertical(c, y, y + h, 'rgba(0,0,0,.4)', 'rgba(255,235,205,.1)', 'rgba(0,0,0,.15)'); c.fillRect(0, y, W, h); // let in, not laid on
+    };
+    band(10, 24, trim[0], hp, ghost); band(44, 11, trim[1], st, 0);
+    grain(c, 0, 10, W, 45, 0.9);
+    c.strokeStyle = trim[2]; c.lineWidth = 2; if (sewn) c.setLineDash([6, 3]);
+    for (const y of [7, 39, 58]) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); } c.setLineDash([]);
+    c.save(); c.globalCompositeOperation = 'destination-in'; const g = c.createLinearGradient(0, 0, W, 0); // it goes on round the arm, out of sight
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.08, '#000'); g.addColorStop(0.92, '#000'); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.fillRect(0, 0, W, H); c.restore();
   }
+  // one line of small print over the off hand: how a weapon is used, or the frame rate if the player asked for it
+  function note(c, s) { const [W, H] = SIZE.note; c.clearRect(0, 0, W, H); text(c, s, W / 2, 42, 30, { align: 'center', edge: 5, rim: 'rgba(12,6,3,.5)', color: 'rgba(241,232,214,.95)', max: W - 16 }); }
 
   function foe(c, name, hp, ghost) {
     const [W, H] = SIZE.foe; c.clearRect(0, 0, W, H);
@@ -155,5 +170,5 @@ export function makeUi(skin) { // skin: { frame, grain } canvases
     for (const [at, a] of [[0, 1], [0.26, 1], [0.36, 0.45], [1, 0]]) g.addColorStop(at, `rgba(255,255,255,${a})`);
     c.fillStyle = g; c.fillRect(0, 0, 64, 64); return cv;
   }
-  return { wrist, foe, banner, pop, menu, ring, spot };
+  return { sleeve, note, foe, banner, pop, menu, ring, spot };
 }
