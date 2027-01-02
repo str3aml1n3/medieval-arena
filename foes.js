@@ -282,7 +282,7 @@ export function createFoes(g) {
       }
       this.move(dt, want, face, faceK, velK); this.animate(dt, dist, yawP);
     }
-    land() { SFX.thud(); dust(this.pos, 16, 0.8, 1.3); addPool(this.pos.x, this.pos.z, 0.85 * this.s); }
+    land() { SFX.thud(); dust(this.pos, 16, 0.8, 1.3); addPool(...this.middle(), 0.85 * this.s); }
     evade(dirP, side) { const q = Math.random() < 0.5 ? 1 : -1; this.setState('hop'); this.iframes = 0.3; this.vel.copy(side).multiplyScalar(q * 4.2).addScaledVector(dirP, -4.6); this.cry('dodge'); dust(this.pos, 5, 0.4, 0.9); }
     animate(dt, dist, yawP) {
       const R = this.rig, st = this.state, t = this.t, O = POSES[this.who], K = this.constructor.K, m = this.moves[this.act], alive = st !== 'dead', speed = Math.hypot(this.vel.x, this.vel.z) / this.s, rest = this.standing?.() || O.idle;
