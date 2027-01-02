@@ -17,14 +17,18 @@ MACRO = {
     'archer': ({'macrodetails/caucasian-male-young': .9, 'macrodetails/caucasian-male-old': .1, 'macrodetails/universal-male-young-averagemuscle-averageweight': .5, 'macrodetails/universal-male-young-maxmuscle-minweight': .5},
                {'head/head-rectangular': .5, 'nose/nose-hump-incr': .5, 'cheek/cheek-bones-incr': .6, 'chin/chin-width-incr': .3, 'eyebrows/eyebrows-trans-forward': .5}),
     'wizard': ({'macrodetails/caucasian-male-old': 1, 'macrodetails/universal-male-old-averagemuscle-minweight': 1},
-               {'nose/nose-hump-incr': 1, 'nose/nose-scale-depth-incr': .8, 'nose/nose-volume-incr': .5, 'nose/nose-point-down': .5, 'cheek/cheek-bones-incr': .6, 'eyes/eye-bag-incr': .8, 'eyebrows/eyebrows-trans-forward': .7, 'head/head-age-incr': .6})}
+               {'nose/nose-hump-incr': 1, 'nose/nose-scale-depth-incr': .8, 'nose/nose-volume-incr': .5, 'nose/nose-point-down': .5, 'cheek/cheek-bones-incr': .6, 'eyes/eye-bag-incr': .8, 'eyebrows/eyebrows-trans-forward': .7, 'head/head-age-incr': .6}),
+    'elf': ({'macrodetails/caucasian-female-young': 1, 'macrodetails/universal-female-young-averagemuscle-averageweight': 1},
+            {'ears/ear-shape-pointed': 1, 'ears/ear-scale-vert-incr': .8, 'cheek/cheek-bones-incr': .7})}
 # measured on the side drawing, in cm: the profile (height, ahead), from the hairline to under the chin; and where the ear, the
 # skull (without its hair) and the neck are. ear: outermost, top, lobe; neck: height, ahead, half width, half depth
 SEEN = {
     'archer': dict(profile=cm([(187, 9.5), (184, 11.6), (182, 12.6), (180, 13.2), (177.6, 13.8), (176.2, 13.7), (175.2, 13.1), (173, 14.0), (171, 15.0), (170.3, 15.3), (169.6, 14.6), (169.1, 13.9), (168.3, 13.7), (167.5, 13.2), (166.6, 13.1), (165.6, 12.7), (164.3, 13.3), (163, 13.5), (161.6, 13.0), (160.9, 11.6)]),
                    ear=cm([(9.5, 174.2, 2.2), (8.3, 175.9, 3.3), (8.0, 170.2, 4.2)]), top=1.868, back=(-.052, 1.800), side=.078, neck=cm([(163, 2.2, 5.9, 5.4), (157, .6, 6.5, 6.0)])),
     'wizard': dict(profile=cm([(182, 12.5), (179, 14.0), (176, 15.4), (174.3, 15.9), (172.6, 15.0), (171, 16.6), (169, 18.2), (167.4, 18.8), (166.6, 18.5), (166.1, 17.0), (165.6, 15.5), (164.9, 15.3), (164.0, 14.7), (163.2, 14.9), (162.2, 14.0), (160.8, 14.3), (159, 13.8), (157.6, 12.3)]),
-                   ear=cm([(10.0, 170, 3.4), (9.4, 172.8, 4.8), (8.6, 166.6, 5.6)]), top=1.825, back=(-.060, 1.745), side=.079, neck=cm([(158, 3.0, 5.4, 5.2), (151, .8, 6.2, 5.8)]))}
+                   ear=cm([(10.0, 170, 3.4), (9.4, 172.8, 4.8), (8.6, 166.6, 5.6)]), top=1.825, back=(-.060, 1.745), side=.079, neck=cm([(158, 3.0, 5.4, 5.2), (151, .8, 6.2, 5.8)])),
+    'elf': dict(profile=cm([(168.5, 10.5), (167.5, 10.9), (166, 11.0), (164, 10.9), (162.7, 10.9), (161.4, 10.4), (160.5, 10.6), (159.5, 11.2), (158.5, 11.7), (157.6, 12.1), (157, 12.1), (156.6, 11.5), (156.1, 10.8), (155.6, 10.7), (155.1, 10.8), (154.6, 10.3), (154.1, 10.4), (153.6, 10.3), (153.1, 9.8), (152.5, 9.6), (151.8, 9.6), (151.2, 9.4), (150.8, 8.6)]),
+                ear=cm([(10.6, 162.6, -4.0), (11.1, 164.2, -5.2), (7.4, 156.8, .6)]), top=1.722, back=(-.092, 1.66), side=.073, neck=cm([(152, 1.6, 4.6, 4.9), (146.5, -.4, 5.0, 5.0)]))}
 
 
 def head(who):

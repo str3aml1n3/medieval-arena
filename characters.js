@@ -308,7 +308,7 @@ export function createCast(g) {
 
   // ---- shooting
   const REACH = 26, CONE = 0.24;
-  const centre = (e, v) => v.set(e.pos.x, groundH(e.pos.x, e.pos.z) + 1.0 * (e.s || 1), e.pos.z);
+  const centre = (e, v) => v.set(e.pos.x, groundH(e.pos.x, e.pos.z) + (e.mid ?? (e.s || 1)), e.pos.z);
   // without a lock, the shot goes to the beast nearest to where he looks, if it is within 14 degrees
   function mark() {
     const t = g.target(); if (t) return t;
@@ -381,7 +381,7 @@ export function createCast(g) {
     if (e.iframes > 0) { SFX.whiff(); return; }
     const bf = e.forward(), dx = e.pos.x - s.from.x, dz = e.pos.z - s.from.z, flank = -(bf.x * dx + bf.z * dz) / Math.max(Math.hypot(dx, dz), 1e-3) < -0.35;
     const dmg = Math.round(17 * s.dmg * share * (flank ? 1.35 : 1) * rand(0.92, 1.08));
-    P.combo++; P.comboT = 2.2; if (flank) g.popText(e.pos.clone().add(new V3(0, 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
+    P.combo++; P.comboT = 2.2; if (flank) g.popText(e.pos.clone().add(new V3(0, e.tall ?? 1.9 * e.s, 0)), 'FROM BEHIND', 'timing');
     g.lightly(() => e.takeHit(dmg, new V3(dir.x, 0, dir.z).normalize(), !!s.swing.heavy, flank));
   }
   function burst(s, at) {
@@ -411,7 +411,7 @@ export function createCast(g) {
     for (const e of beasts) {
       if (e.dead || e.state === 'wait' || s.hit.has(e)) continue;
       const c = centre(e, tV), ab = pos.clone().sub(was), u = clamp(c.clone().sub(was).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1), near = was.clone().addScaledVector(ab, u);
-      if (Math.hypot(near.x - c.x, near.z - c.z) > e.radius * 0.85 + K.r || Math.abs(near.y - c.y) > 0.85 * e.s + K.r) continue;
+      if (Math.hypot(near.x - c.x, near.z - c.z) > e.radius * 0.85 + K.r || Math.abs(near.y - c.y) > (e.hitH ?? 0.85 * e.s) + K.r) continue;
       s.hit.add(e); const at = near.clone().addScaledVector(dir, Math.min(0.2, e.radius * 0.3));
       if (K.blast) return blast(s, near, dir);
       if (s.mine) wound(s, e, dir);

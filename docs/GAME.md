@@ -1,7 +1,7 @@
 # Game architecture
 
-Everything runs from one ES module, `game.js` (plus `net.js` for co-op), on three.js 0.160 (loaded from unpkg through the import map in
-`index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb`, `models/ogre.glb` and their textures (`textures/hero-*.jpg`, `textures/thornbeak-*.jpg`, `textures/ogre-*.jpg`),
+Everything runs from one ES module, `game.js` (plus `net.js` for co-op, `characters.js` for the archer and wizard and `foes.js` for the goblin, elf, skeleton and orb), on three.js 0.160 (loaded from unpkg through the import map in
+`index.html`). There is no build step. The only files the game loads are `models/hero.glb`, `models/thornbeak.glb`, `models/ogre.glb`, those of `foes.js` and their textures (`textures/hero-*.jpg`, `textures/thornbeak-*.jpg`, `textures/ogre-*.jpg`),
 plus the music samples streamed from midi-js-soundfonts. Everything else (geometry, textures, sounds) is generated at
 runtime. If a model fails to load, the game falls back to its primitive version.
 
@@ -125,7 +125,13 @@ direction. A gold chevron (`#lockmark`) floats over the locked beast.
 ## Beasts (`class Beast`)
 The Thornbeak is a state machine: `wait` → `enter` → `circle` ⇄ `approach` → `peckWind` → `peck` → `peckRec`, plus
 `lungeWind` → `lunge` → `lungeRec`, `backoff`, `stagger`, `hop`, `taunt` and `dead`. Its eyes flare during every
-wind-up. Each round raises HP, damage (`dmgMul`), aggression (`aggr`) and the number of beasts.
+wind-up. A beast's level (given in the round table) raises HP, damage (`dmgMul`) and aggression (`aggr`).
+
+- **Rounds** (`ROUNDS` in game.js): a table of who comes, at what level, and how long after the one before. `LAST_ROUND` wins the arena (`arenaWon`, state `won`, the card `#won` or the VR menu `won`); `fightOn` goes on with `endlessRound(n)`. In co-op the fight goes on by itself after a longer breather. Keep to four foes: the ground shadows (`CONTACTS`) and a headset are made for that.
+- **foes.js** (`createFoes(g)`): `Fighter extends Beast` runs the goblin, the elf and the skeleton from two tables: `MOVES` (distance, warning, blow, reach, arc, damage, what may follow) and `POSES` (joint turns; `W` = wind-up, `S` = the blow's end). A light move runs through `peckWind`, `peck`, `peckRec`, a heavy one through `lungeWind`, `lunge`, `lungeRec`, and the move's name is in `act`, so parries, warning arrows, co-op and VR need nothing of their own. `K` holds each kind's numbers.
+  - What a kind of enemy may set for the rest of the game: `mid` (where blows and shots aim, metres), `tall` (marks and words above it), `hitH` (half its height for arrows), `hitR` (VR hit spheres: body, head, legs, height of the legs), `topples = false` (its heavy blow doesn't knock you down), `bleed()` and `cry()`; on the rig `plant` (a foot always stands on the ground), `onBack`, `crumple` (falls in its own way).
+  - **What flies** (`foeShot`): the orb's bolt, a parried bolt on its way back, the elf's knife. Every screen shows them; only where the enemies are run do they hurt. `afar` marks such a blow, so that a parry doesn't stagger someone ten metres away.
+  - **Models:** one skinned mesh on named joints each, as the ogre's; weapons are nodes of `models/foe-arms.glb`, held at `grip`. Rebuild with `python3 tools/build_foe.py goblin|elf|skeleton` and `python3 tools/build_foe_arms.py`, then `node tools/build_lods.mjs`.
 
 - **Reading the hero** (after medieval-sim's `fight()`): each swing aimed at a beast that is circling or approaching
   gets one roll against `skill`, made during the wind-up (`reacted` holds the swing id). On a success the beast springs
