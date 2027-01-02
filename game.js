@@ -3843,7 +3843,7 @@ function buildOgre(scale) {
   Object.assign(r, { body: f('Body'), chest: f('Chest'), belly: f('Belly'), head: f('Head'), jaw: f('Jaw'), lSh: f('ShoulderL'), lEl: f('ElbowL'), lHa: f('HandL'), rSh: f('ShoulderR'), rEl: f('ElbowR'), rHa: f('HandR'),
     lHip: f('HipL'), lKn: f('KneeL'), lAn: f('AnkleL'), rHip: f('HipR'), rKn: f('KneeR'), rAn: f('AnkleR') });
   r.tip = new THREE.Object3D(); r.tip.position.set(T ? T.grip.x : 0, T ? T.grip.y : -0.12, 1.35); r.rHa.add(r.tip); // the club's head
-  root.scale.setScalar(scale); r.flashMats = [r.M.skin]; r.glow = 0.4; r.flash = 0.45; r.lie = 0.4; r.onBack = true; r.rim = 0.5; r.sole = OGRE_SOLE;
+  root.scale.setScalar(scale); r.flashMats = [r.M.skin]; r.glow = 0.4; r.flash = 0.45; r.lie = 0.17; r.onBack = true; r.rim = 0.5; r.sole = OGRE_SOLE;
   return r;
 }
 // Poses: [x, y, z] turns of the joints. b = hips, c = chest, h = head, j = jaw; r* = the club arm, l* = the other.
@@ -3860,8 +3860,9 @@ const OGRE_POSE = {
   rush: { by: -0.06, b: [0.3, 0, 0], c: [-0.06, 0, 0], h: [-0.25, 0, 0], j: 0.45, rs: [0.75, 0, -0.75], re: -0.7, rw: [0.5, 0, 0], ls: [0.7, 0, 0.85], le: -0.8 },
   hurt: { by: -0.05, b: [-0.16, 0, 0], c: [-0.3, 0.25, 0], h: [-0.3, 0.2, 0], j: 0.5, rs: [0.15, 0, -0.75], re: -0.7, rw: [0.5, 0, 0], ls: [-0.9, 0, 0.35], le: -1.5 },
   taunt: { by: 0, b: [-0.06, 0, 0], c: [-0.18, 0, 0], h: [-0.2, 0, 0], j: 0.4, rs: [-2.5, 0, -0.5], re: -0.5, rw: [0.6, 0, 0], ls: [-0.5, 0, 0.9], le: -1.4 },
-  dead: { by: 0, b: [0, 0, 0], c: [-0.1, 0, 0], h: [-0.3, 0.4, 0], j: 0.4, rs: [0.1, 0, -1.25], re: -0.1, rw: [1.45, 0, 0], ls: [0.1, 0, 1.1], le: -0.3 },
+  dead: { by: 0, b: [0, 0, 0], c: [-0.1, 0, 0], h: [-0.55, 0.4, 0], j: 0.4, rs: [0.1, 0, -1.25], re: -0.1, rw: [1.45, 0, 0], ls: [0.1, 0, 1.1], le: -0.3 },
 };
+const sagQ = new THREE.Quaternion();
 const SLAM = { wind: 1.0, fall: 0.2, rec: 1.25, reach: 1.8, blast: 1.75 }, SWEEP = { wind: 0.72, swing: 0.34, rec: 0.75, reach: 2.45 }, RUSH = { wind: 0.85, dur: 1.6, speed: 8.2 };
 // The ground under the club's head, for everyone in the arena: it cracks, a ring of dust runs out, and your own view shakes.
 const slamGround = net.share('ogreSlam', (x, z, yaw) => {
@@ -3879,7 +3880,7 @@ class Ogre extends Beast {
   constructor(level = 1, x = 0, delay = 0) {
     super(level, x, delay);
     this.maxHp = Math.round(430 * (1 + 0.16 * (level - 1))); this.hp = this.ghostHp = this.maxHp;
-    this.radius = 0.66 * this.s; this.poise = 0; this.pitch = rand(0.92, 1.05); this.struck = false; this.jig = 0; this.jigV = 0; this.was = '';
+    this.radius = 0.66 * this.s; this.poise = 0; this.pitch = rand(0.92, 1.05); this.struck = false; this.jig = 0; this.jigV = 0; this.sag = [0, 0]; this.sagV = [0, 0]; this.was = '';
   }
   build() { this.name = 'CLUB OGRE'; this.pal = PALETTES[0]; this.s = 1.36 * rand(0.98, 1.03); this.rig = buildOgre(this.s); }
   track() { const e = lowFoot(this.rig.lAn, this.rig.rAn).matrixWorld.elements; Marks.scuff(e[12], e[14], this.yaw, 0.5 * this.s); }
@@ -3996,7 +3997,7 @@ class Ogre extends Beast {
       const sg = Math.sign(s); if (sg !== this.lastSg) { this.lastSg = sg; this.jigV += 2.2 * amp; if (near < 26) SFX.stomp(clamp(1.2 - near / 24, 0.2, 1) * (speed > 3 ? 1.3 : 0.8)); dust(this.pos, speed > 3 ? 4 : 2, 0.4); shake = Math.max(shake, clamp(0.13 - near * 0.012, 0, 0.1) * amp); this.track(); }
     } else if (st === 'lungeWind' || st === 'lunge' || st === 'peck' || st === 'peckWind' || (st === 'lungeRec' && this.struck)) { lh = -0.2; rh = 0.16; lk = 0.3; rk = 0.25; by -= 0.03; } // feet planted, one ahead
     else if (st === 'rushWind') { rh = Math.sin(t * 13) * 0.3; rk = 0.4; }                                                        // paws the ground
-    else if (!alive) { lh = 0.25; rh = 0.1; lk = 0.25; rk = 0.35; }
+    else if (!alive) { lh = 0.02; rh = -0.06; lk = 0.1; rk = 0.3; }
     const br = Math.sin(time * 1.7 + this.seed), look = alive ? clamp(angWrap(yawP - this.yaw), -0.8, 0.8) : 0;
     const to = (o, a, x, y, z) => { o.rotation.x = damp(o.rotation.x, x, k, dt); o.rotation.y = damp(o.rotation.y, y, k, dt); o.rotation.z = damp(o.rotation.z, z, k, dt); };
     R.body.position.y = damp(R.body.position.y, 0.95 + by, k, dt);
@@ -4008,9 +4009,18 @@ class Ogre extends Beast {
     // the legs answer the lean of the hips, so the feet stay under him and flat
     to(R.lHip, 0, lh - lk * 0.5 - bx, 0, -bz + 0.03); to(R.rHip, 0, rh - rk * 0.5 - bx, 0, -bz - 0.03); R.lKn.rotation.x = damp(R.lKn.rotation.x, lk, k, dt); R.rKn.rotation.x = damp(R.rKn.rotation.x, rk, k, dt);
     R.lAn.rotation.x = -(R.lHip.rotation.x + R.lKn.rotation.x + R.body.rotation.x) * 0.9; R.rAn.rotation.x = -(R.rHip.rotation.x + R.rKn.rotation.x + R.body.rotation.x) * 0.9;
-    // his belly follows late and wobbles: steps, blows and his own strikes push it
-    for (let left = Math.min(dt, 0.05); left > 0; left -= 0.01) { const h = Math.min(left, 0.01); this.jigV += (-this.jig * 210 - this.jigV * 7.5) * h; this.jig += this.jigV * h; }
-    const j = clamp(this.jig, -0.5, 0.5); R.belly.rotation.x = j * 0.22; R.belly.position.y = 0.23 - j * 0.05; R.belly.scale.set(1 + j * 0.05 + br * 0.008, 1 - j * 0.07, 1 + j * 0.05 + br * 0.012);
+    // His belly is a heavy bag on two springs. `jig` is the wobble that steps, blows and his own strikes push. `sag` is which
+    // way down is, seen from his hips, and follows late: bent forward the belly drops away from him, leaning back it settles
+    // onto him, tilted it slides to that side, and when he lies on his back it spreads out flat. Setting off and stopping swing it too.
+    const G = tmpV.set(0, -1, 0).applyQuaternion(R.body.getWorldQuaternion(sagQ).invert()), S = this.sag, W = this.sagV, sy = Math.sin(this.yaw), cy = Math.cos(this.yaw), v0 = this.vel.x * sy + this.vel.z * cy;
+    const push = dt > 0 ? clamp((v0 - (this.v0 ?? v0)) / dt / 30, -0.35, 0.35) : 0; this.v0 = v0;
+    for (let left = Math.min(dt, 0.05); left > 0; left -= 0.01) {
+      const h = Math.min(left, 0.01); this.jigV += (-this.jig * 210 - this.jigV * 7.5) * h; this.jig += this.jigV * h;
+      W[0] += ((G.x - S[0]) * 110 - W[0] * 9) * h; S[0] += W[0] * h; W[1] += ((G.z - push - S[1]) * 110 - W[1] * 9) * h; S[1] += W[1] * h;
+    }
+    const j = clamp(this.jig, -0.5, 0.5), gx = clamp(S[0], -1, 1), fore = clamp(S[1], 0, 1), flat = clamp(-S[1], 0, 1.1), lie = clamp((flat - 0.3) / 0.6, 0, 1);
+    R.belly.position.set(gx * 0.09, 0.23 - j * 0.07 - fore * 0.03 + lie * 0.05, 0.05 + fore * 0.05 - lie * 0.02); R.belly.rotation.set(j * 0.3 + fore * 0.3 - Math.min(flat, 0.3) * 0.1, 0, gx * 0.35);
+    R.belly.scale.set(1 + j * 0.05 + br * 0.008 - fore * 0.06 + lie * 0.20, 1 - j * 0.09 + fore * 0.08 + lie * 0.10, 1 + j * 0.05 + br * 0.012 + fore * 0.10 - Math.min(flat, 0.3) * 0.25 - lie * 0.30);
     this.settle(dt);
   }
 }

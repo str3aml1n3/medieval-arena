@@ -27,6 +27,19 @@ def fatter(p):
     return np.stack([x * (wide + .10 * k * belt), y - .035 * k * smooth(.1, .4, z) * smooth(.95, 1.1, y), z * (deep + .34 * k * belt * (z > 0))], 1)
 
 
+
+# the middle line of his belly from the side, (height, how far forward): as it was drawn, standing out like a shelf, and as it has to hang
+SHELF = np.array([(1.44, .348), (1.40, .384), (1.36, .425), (1.32, .470), (1.28, .515), (1.24, .557), (1.20, .592), (1.16, .615), (1.12, .619), (1.08, .612), (1.04, .575), (1.00, .474), (.97, .410)])
+APRON = np.array([(1.44, .348), (1.36, .430), (1.28, .505), (1.20, .565), (1.12, .608), (1.04, .634), (.97, .636), (.91, .613), (.875, .570), (.872, .530), (.895, .503), (.94, .495), (.97, .470)])
+
+
+def hang(p, skin):
+    """his belly is heavy: it slides down and hangs over the belt like an apron, fullest low down"""
+    x, y, z = p.T; along = lambda c: np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))] / np.hypot(*np.diff(c, axis=0).T).sum(); t = np.linspace(0, 1, 200); new = nd.gaussian_filter1d(np.stack([np.interp(t, along(APRON), APRON[:, k]) for k in (0, 1)], 1), 5, axis=0, mode='nearest')
+    old = np.stack([np.interp(t, along(SHELF), SHELF[:, k]) for k in (0, 1)], 1); d = (new - old) * np.minimum(1, np.minimum(t, 1 - t) / .06)[:, None]; u = np.interp(-y, -old[:, 0], t); a = np.arctan2(x, np.maximum(z, 1e-3)); k = skin * smooth(1.50, .75, np.abs(a)) * (z > 0)
+    up, out = (np.interp(u, t, d[:, i]) * k for i in (0, 1)); return np.stack([x + out * np.sin(a), y + up, z + out * np.cos(a)], 1)
+
+
 DRAWN = shape.JOINTS; JOINTS = list(DRAWN); J = dict(zip(JOINTS, fatter(np.array([DRAWN[k] for k in JOINTS], float)))); PARENT = dict(Chest='Body', Belly='Body', Head='Chest', Jaw='Head', ShoulderL='Chest', ElbowL='ShoulderL', HandL='ElbowL', ShoulderR='Chest', ElbowR='ShoulderR', HandR='ElbowR', HipL='Body', KneeL='HipL', AnkleL='KneeL', HipR='Body', KneeR='HipR', AnkleR='KneeR')
 
 
@@ -233,7 +246,7 @@ def weights(p, mat, faces):
     head = smooth(1.72, 1.92, y + .30 * z) * smooth(.30, .20, x) * (1 - arm) * ~plate; head[is_('leather')] = 0
     low = shape.lips(x) - y; jaw = smooth(-.0015, .004 + .09 * smooth(.095, .15, x) + .05 * smooth(.26, .12, z), low) * smooth(1.74, 1.81, y) * smooth(.06, .18, z); tusk = is_('bone') & (y > 1.5); jaw[tusk] = 1; m_ = is_('mouth'); jaw[m_] = np.where(low > 0, 1, 0)[m_]
     leg = smooth(.80, .62, y) * (arm == 0); leg[on_belt] = 0; leg = np.where(kilt, .8 * smooth(.88, .48, y), leg); leg[fluff] = 1
-    gut = smooth(1.0, 1.12, y) * smooth(1.48, 1.32, y) * smooth(-.02, .25, z) * smooth(.40, .25, x) * (is_('skin')); gut *= (1 - leg) * (1 - arm)
+    gut = smooth(.97, 1.07, y) * smooth(1.50, 1.30, y) * smooth(-.02, .25, z) * smooth(.40, .25, x) * (is_('skin')); gut *= (1 - leg) * (1 - arm)
     side = np.where(kilt, smooth(-.2, .2, p[:, 0]), left); knee = smooth(.53, .41, y) * ~kilt; knee[fluff] = 1; ank = smooth(.19, .11, y) * ~kilt; ank[fluff] = 0
     for s, on in (('L', 1), ('R', 0)):
         a = arm * (left == on); W[:, k['Shoulder' + s]] = a * (1 - elb); W[:, k['Elbow' + s]] = a * elb * (1 - hand); W[:, k['Hand' + s]] = a * elb * hand
@@ -247,7 +260,8 @@ def pack(W): i = np.argsort(-W, 1)[:, :3]; w = np.take_along_axis(W, i, 1); retu
 
 
 bi = ~on_club & ~on_hand; vm = bm[cKDTree(bv).query(P[bi], workers=-1)[1]]
-skin_f = (np.cumsum(bi) - 1)[faces[bi[faces[:, 0]]]]; ji, jw = weights(P[bi], vm, skin_f); body = [fatter(P[bi]), None, uv[bi], skin_f, ji, jw]
+skin_f = (np.cumsum(bi) - 1)[faces[bi[faces[:, 0]]]]; ji, jw = weights(P[bi], vm, skin_f); soft = (vm == M['skin']) & ~np.isin(ji[:, 0], [JOINTS.index(j + s) for j in ('Shoulder', 'Elbow', 'Hip') for s in 'LR'])
+body = [hang(fatter(P[bi]), soft), None, uv[bi], skin_f, ji, jw]
 _, one = np.unique(np.round(P[bi] / 1e-5).astype(np.int64), axis=0, return_inverse=True); nn = np.zeros((one.max() + 1, 3)); fn = np.cross(body[0][skin_f[:, 1]] - body[0][skin_f[:, 0]], body[0][skin_f[:, 2]] - body[0][skin_f[:, 0]]); [np.add.at(nn, one.ravel()[skin_f[:, k]], fn) for k in range(3)]; body[1] = unit(nn)[one.ravel()]
 hand_f = (np.cumsum(on_hand) - 1)[faces[on_hand[faces[:, 0]]]]; hp, hn, hu = P[on_hand], N0[on_hand], uv[on_hand]; flip = np.array([-1, 1, 1])
 for s, m_ in (('L', np.ones(3)), ('R', flip)):                  # the one fist becomes two; up its stump it goes with the forearm
